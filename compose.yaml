@@ -1,0 +1,15 @@
+services:
+  cobalt:
+    image: ghcr.io/imputnet/cobalt:11
+    init: true
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "127.0.0.1:9000:9000"
+    environment:
+      API_URL: "http://127.0.0.1:9000/"
+      TUNNEL_LIFESPAN: "900"
+      DURATION_LIMIT: "3600"
+      DISABLED_SERVICES: "soundcloud"
+      CORS_WILDCARD: "0"
+      CORS_URL: "http://127.0.0.1:8000"
