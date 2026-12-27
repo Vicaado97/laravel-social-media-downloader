@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Media;
+
+use App\Media\Providers\Cobalt;
+use App\Media\Providers\NativeMedia;
+use App\Media\Providers\ScrapeCreators;
+use App\Models\Resolution;
+use App\Models\User;
+
+final class Resolver
+{
+    public function __construct(
+        private Platforms $platforms,
+        private Originals $originals,
+        private Cobalt $cobalt,
+        private NativeMedia $native,
+        private ScrapeCreators $external
+    ) {}
+
+    public function resolve(User $user, string $url, string $quality, string $watermark): Resolution
+    {
+        $source = $this->platforms->parse($url);
+        $provider = $source->provider;
+        $items = $watermark === 'source' ? null : $this->originals->find($user, $source);
+        if ($items) {
+            $provider = 'original';
+        } elseif ($provider !== 'direct' && $this->platforms->external($user, $source->platform)
+            && ($source->platform === 'tiktok' || $watermark !== 'clean_only')) {
+            $provider = 'scrapecreators';
+            $items = $this->external->resolve($source, $quality, $watermark);
+        } elseif ($watermark !== 'clean_only') {
+            $items = $provider === 'cobalt' ? $this->cobalt->resolve($source, $quality) : $this->native->resolve($user, $source);
+        }
+        if ($watermark === 'clean_only' && (! $items || collect($items)->contains(fn ($item) => $item['watermark'] !== 'clean'))) {
+            throw new MediaError('CLEAN_COPY_UNAVAILABLE', 'No confirmed watermark-free version is available for this post.');
+        }
+        if (! $items) {
+            throw new MediaError('NO_MEDIA', 'This post has no downloadable images or videos.');
+        }
+        if (count($items) > config('media.max_items')) {
+            throw new MediaError('ITEM_LIMIT', 'This post has too many items.');
+        }
+        if (in_array($source->platform, ['instagram', 'facebook'], true)
+            && preg_match('~/reels?/~', parse_url($source->url, PHP_URL_PATH))
+            && ! in_array('video', array_column($items, 'type'), true)) {
+            throw new MediaError('VIDEO_UNAVAILABLE', 'The provider returned only a cover image for this Reel.');
+        }
+        $expires = now()->addSeconds(config('media.resolution_seconds'));
+        if ($provider === 'cobalt') {
+            foreach ($items as $item) {
+                parse_str(parse_url($item['url'], PHP_URL_QUERY), $query);
+                if (isset($query['exp']) && is_string($query['exp']) && ctype_digit($query['exp'])) {
+                    $deadline = intdiv((int) $query['exp'], 1000) - 5;
+                    if ($deadline <= now()->timestamp) {
+                        throw new MediaError('SOURCE_EXPIRED', 'The provider returned an expired link.', 410);
+                    }
+                    if ($deadline < $expires->timestamp) {
+                        $expires->setTimestamp($deadline);
+                    }
+                }
+            }
+        }
+
+        return Resolution::create(['user_id' => $user->id, 'platform' => $source->platform, 'provider' => $provider,
+            'items' => $items, 'expires_at' => $expires]);
+    }
+}

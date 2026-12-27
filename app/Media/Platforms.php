@@ -124,11 +124,11 @@ final class Platforms
             if ($id === 'youtube' && $path === '/watch' && is_string($q['v'] ?? null) && preg_match('/^[\w-]{11}$/D', $q['v'])) {
                 return new Source($id, 'https://www.youtube.com/watch?v='.$q['v'], 'cobalt');
             }
-            if (preg_match('~^/'.$pattern.'$~D',$path)) {
-                return new Source($id,$base,'cobalt');
+            if (preg_match('~^/'.$pattern.'$~D', $path)) {
+                return new Source($id, $base, 'cobalt');
             }
             break;
         }
-        throw new MediaError('UNSUPPORTED_URL','Use a single supported post, video or direct media link.');
+        throw new MediaError('UNSUPPORTED_URL', 'Use a single supported post, video or direct media link.');
     }
 }
