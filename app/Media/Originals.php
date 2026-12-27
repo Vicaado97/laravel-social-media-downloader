@@ -67,6 +67,6 @@ final class Originals
         if (! Storage::disk('local')->deleteDirectory(dirname($items[0]['path']))) {
             throw new MediaError('STORAGE_FAILURE', 'Could not remove originals.', 500);
         }
-        DB::table('originals')->where('id',$record->id)->delete();
+        DB::table('originals')->where('id', $record->id)->delete();
     }
 }

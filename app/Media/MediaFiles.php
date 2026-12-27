@@ -34,6 +34,6 @@ final class MediaFiles
             $this->http->save($url, $path, $budget, $seconds);
         }
 
-        return $this->inspector->inspect($path,$item['type'])['extension'];
+        return $this->inspector->inspect($path, $item['type'])['extension'];
     }
 }

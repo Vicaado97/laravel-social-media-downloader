@@ -117,7 +117,7 @@ final class DownloadController
         $file = response()->download($path, $download->filename, [
             'X-Content-Type-Options' => 'nosniff', 'Referrer-Policy' => 'no-referrer',
         ]);
-        $file->headers->set('Cache-Control','private, no-store');
+        $file->headers->set('Cache-Control', 'private, no-store');
 
         return $file;
     }
