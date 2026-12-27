@@ -1,0 +1,123 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Media\MediaError;
+use App\Media\MediaFiles;
+use App\Models\Download;
+use App\Models\Resolution;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
+use ZipArchive;
+
+final class PrepareDownload implements ShouldQueue
+{
+    use Queueable;
+
+    public int $timeout = 240;
+
+    public int $tries = 1;
+
+    public bool $failOnTimeout = true;
+
+    public function __construct(public string $id) {}
+
+    public function handle(MediaFiles $files): void
+    {
+        $claimed = Download::whereKey($this->id)->where('status', 'queued')->where('expires_at', '>', now())
+            ->update(['status' => 'processing', 'expires_at' => now()->addMinutes(15)]);
+        if (! $claimed || ! ($download = Download::find($this->id))) {
+            return;
+        }
+        $disk = Storage::disk('local');
+        $saved = false;
+        try {
+            $source = Resolution::where('user_id', $download->user_id)->find($download->resolution_id);
+            if (! $source || $source->expires_at->isPast()) {
+                throw new MediaError('SOURCE_EXPIRED', 'Resolve the post again before downloading.', 410);
+            }
+            $items = $source->items;
+            $directory = $download->directory();
+            $disk->makeDirectory($directory);
+            $root = $disk->path($directory).DIRECTORY_SEPARATOR;
+            $budget = config('media.max_bytes');
+            $deadline = time() + 195;
+            $parts = [];
+            foreach ($download->positions as $position) {
+                if (! Download::whereKey($this->id)->where('status', 'processing')->exists()) {
+                    return;
+                }
+                $timeLeft = $deadline - time();
+                if ($timeLeft <= 0) {
+                    throw new MediaError('TIME_LIMIT', 'Try fewer items or a lower quality.');
+                }
+                $path = $root.$position.'.part';
+                $ext = $files->fetch($source->provider, $items[$position - 1], $path, $budget, min(120, $timeLeft));
+                $budget -= filesize($path);
+                $parts[sprintf('%s-%03d.%s', $download->platform, $position, $ext)] = $path;
+                Download::whereKey($this->id)->update(['processed' => count($parts)]);
+            }
+            if ($download->format === 'zip') {
+                $filename = $download->platform.'-media.zip';
+                $this->archive($parts, $root.$filename);
+            } else {
+                $filename = array_key_first($parts);
+                if (! rename($parts[$filename], $root.$filename)) {
+                    throw new MediaError('STORAGE_FAILURE', 'Could not save this file.');
+                }
+            }
+            $size = filesize($root.$filename);
+            if ($size > config('media.max_bytes')) {
+                throw MediaError::tooLarge();
+            }
+
+            // A concurrent DELETE cancels publication even if the transfer just finished.
+            $saved = (bool) Download::whereKey($this->id)->where('status', 'processing')->update([
+                'status' => 'completed', 'filename' => $filename, 'bytes' => $size,
+                'expires_at' => now()->addMinutes(config('media.file_minutes')),
+            ]);
+        } catch (Throwable $e) {
+            $this->failed($e);
+        } finally {
+            if (! $saved) {
+                $disk->deleteDirectory($download->directory());
+            }
+        }
+    }
+
+    private function archive(array $parts, string $destination): void
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($destination, ZipArchive::CREATE | ZipArchive::EXCL) !== true) {
+            throw new MediaError('ARCHIVE_FAILED', 'Cannot open the ZIP file.');
+        }
+        foreach ($parts as $name => $path) {
+            if (! $zip->addFile($path, $name) || ! $zip->setCompressionName($name, ZipArchive::CM_STORE)) {
+                throw new MediaError('ARCHIVE_FAILED', 'Cannot add an item to the ZIP file.');
+            }
+        }
+        if (! $zip->close()) {
+            throw new MediaError('ARCHIVE_FAILED', 'Cannot finish the ZIP file.');
+        }
+        foreach ($parts as $path) {
+            unlink($path);
+        }
+    }
+
+    public function failed(?Throwable $error): void
+    {
+        $job = Download::whereKey($this->id)->whereIn('status', ['queued', 'processing'])->first();
+        if (! $job) {
+            return;
+        }
+        if (! $error instanceof MediaError) {
+            Log::warning('Media job failed', ['job' => $this->id, 'exception' => $error ? get_class($error) : 'unknown']);
+            $error = new MediaError('DOWNLOAD_FAILED', 'Could not prepare the download. Try resolving the post again.', 500);
+        }
+        $job->update(['status' => 'failed', 'error' => $error->details()]);
+        Storage::disk('local')->deleteDirectory($job->directory());
+    }
+}
