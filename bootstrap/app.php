@@ -10,6 +10,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
+        web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
@@ -19,7 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*') || $request->expectsJson());
         $exceptions->dontReport([MediaError::class]);
         $exceptions->render(function (Throwable $e, Request $request) {
-            if (! $request->is('api/*')) {
+            if (! $request->is('api/*', 'web/*')) {
                 return null;
             }
 
@@ -43,6 +44,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 403 => ['FORBIDDEN', 'This action or download link is unavailable.'],
                 404 => ['NOT_FOUND', 'Resource not found.'],
                 405 => ['METHOD_NOT_ALLOWED', 'Check the HTTP method.'],
+                419 => ['SESSION_EXPIRED', 'Your session expired. Refresh this page and try again.'],
                 429 => ['RATE_LIMITED', 'Slow down and retry later.'],
                 default => ['REQUEST_FAILED', 'The request could not be completed.'],
             };

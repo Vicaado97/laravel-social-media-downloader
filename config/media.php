@@ -14,5 +14,6 @@ return [
     'max_items' => min(100, max(1, (int) env('MEDIA_MAX_ITEMS', 35))),
     'file_minutes' => max(1, (int) env('MEDIA_FILE_MINUTES', 30)),
     'resolution_seconds' => min(600, max(15, (int) env('MEDIA_RESOLUTION_SECONDS', 300))),
+    'ffmpeg' => env('MEDIA_FFMPEG', 'ffmpeg'),
     'ffprobe' => env('MEDIA_FFPROBE', 'ffprobe'),
 ];

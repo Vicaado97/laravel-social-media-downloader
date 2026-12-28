@@ -1,0 +1,36 @@
+<?php
+
+use App\Http\Controllers\AdminController;
+use App\Http\Controllers\DownloadController;
+use App\Http\Controllers\MediaController;
+use App\Http\Middleware\BrowserClient;
+use App\Http\Middleware\OperatorSession;
+use App\Media\Platforms;
+use App\Models\User;
+use App\Telegram\Bot;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', function (Platforms $platforms, Bot $bot) {
+    $sources = $platforms->listing(new User(['name' => 'web:guest']));
+
+    return response()->view('home', [
+        'sources' => $sources, 'botUrl' => $bot->publicLink(),
+    ])->header('Cache-Control', 'private, no-store');
+})->name('home');
+
+Route::prefix('web')->middleware(['throttle:120,1', BrowserClient::class])->group(function () {
+    Route::post('resolve', [MediaController::class, 'resolve'])->middleware('throttle:web-resolve');
+    Route::post('downloads', [DownloadController::class, 'store'])->middleware('throttle:web-download');
+    Route::get('downloads/{id}', [DownloadController::class, 'show'])->whereUuid('id');
+    Route::delete('downloads/{id}', [DownloadController::class, 'destroy'])->whereUuid('id');
+});
+
+Route::prefix('admin')->name('admin.')->group(function () {
+    Route::view('login', 'login')->name('login');
+    Route::post('login', [AdminController::class, 'login'])->middleware('throttle:admin-login');
+    Route::middleware(OperatorSession::class)->group(function () {
+        Route::get('/', [AdminController::class, 'dashboard'])->name('overview');
+        Route::get('stats', [AdminController::class, 'stats'])->middleware('throttle:30,1');
+        Route::post('logout', [AdminController::class, 'logout'])->name('logout');
+    });
+});

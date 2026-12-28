@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DownloadController;
 use App\Http\Controllers\MediaController;
+use App\Http\Controllers\TelegramController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -16,3 +17,5 @@ Route::prefix('v1')->group(function () {
     Route::get('downloads/{id}/file', [DownloadController::class, 'file'])
         ->whereUuid('id')->middleware(['signed:relative', 'throttle:60,1'])->name('media.file');
 });
+
+Route::post('telegram/webhook', TelegramController::class)->name('telegram.webhook');

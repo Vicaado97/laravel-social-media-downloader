@@ -21,6 +21,16 @@ final class Resolver
     public function resolve(User $user, string $url, string $quality, string $watermark): Resolution
     {
         $source = $this->platforms->parse($url);
+        try {
+            return $this->fetch($user, $source, $quality, $watermark);
+        } catch (MediaError $error) {
+            Activity::start($user, $source->platform, error: $error->reason);
+            throw $error;
+        }
+    }
+
+    private function fetch(User $user, Source $source, string $quality, string $watermark): Resolution
+    {
         $provider = $source->provider;
         $items = $watermark === 'source' ? null : $this->originals->find($user, $source);
         if ($items) {

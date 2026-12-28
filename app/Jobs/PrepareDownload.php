@@ -2,10 +2,13 @@
 
 namespace App\Jobs;
 
+use App\Media\Activity;
 use App\Media\MediaError;
 use App\Media\MediaFiles;
+use App\Media\VideoQuality;
 use App\Models\Download;
 use App\Models\Resolution;
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Log;
@@ -13,7 +16,7 @@ use Illuminate\Support\Facades\Storage;
 use Throwable;
 use ZipArchive;
 
-final class PrepareDownload implements ShouldQueue
+final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
 {
     use Queueable;
 
@@ -32,6 +35,7 @@ final class PrepareDownload implements ShouldQueue
         if (! $claimed || ! ($download = Download::find($this->id))) {
             return;
         }
+        Activity::change($this->id, ['status' => 'processing']);
         $disk = Storage::disk('local');
         $saved = false;
         try {
@@ -56,6 +60,9 @@ final class PrepareDownload implements ShouldQueue
                 }
                 $path = $root.$position.'.part';
                 $ext = $files->fetch($source->provider, $items[$position - 1], $path, $budget, min(120, $timeLeft));
+                if ($download->quality !== 'max' && in_array($ext, ['mp4', 'mov', 'mkv', 'webm'], true)) {
+                    $ext = app(VideoQuality::class)->limit($path, $download->quality, $budget, $deadline);
+                }
                 $budget -= filesize($path);
                 $parts[sprintf('%s-%03d.%s', $download->platform, $position, $ext)] = $path;
                 Download::whereKey($this->id)->update(['processed' => count($parts)]);
@@ -79,6 +86,9 @@ final class PrepareDownload implements ShouldQueue
                 'status' => 'completed', 'filename' => $filename, 'bytes' => $size,
                 'expires_at' => now()->addMinutes(config('media.file_minutes')),
             ]);
+            if ($saved) {
+                Activity::change($this->id, ['status' => 'completed', 'bytes' => $size]);
+            }
         } catch (Throwable $e) {
             $this->failed($e);
         } finally {
@@ -117,6 +127,7 @@ final class PrepareDownload implements ShouldQueue
             Log::warning('Media job failed', ['job' => $this->id, 'exception' => $error ? get_class($error) : 'unknown']);
             $error = new MediaError('DOWNLOAD_FAILED', 'Could not prepare the download. Try resolving the post again.', 500);
         }
+        Activity::change($this->id, ['status' => 'failed', 'failure' => $error->reason]);
         $job->update(['status' => 'failed', 'error' => $error->details()]);
         Storage::disk('local')->deleteDirectory($job->directory());
     }

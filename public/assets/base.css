@@ -1,0 +1,51 @@
+@font-face{font-family:Poppins;font-style:normal;font-weight:400;font-display:swap;src:url('fonts/poppins-latin-400-normal.woff2') format('woff2')}
+@font-face{font-family:Poppins;font-style:normal;font-weight:500;font-display:swap;src:url('fonts/poppins-latin-500-normal.woff2') format('woff2')}
+@font-face{font-family:Poppins;font-style:normal;font-weight:600;font-display:swap;src:url('fonts/poppins-latin-600-normal.woff2') format('woff2')}
+@font-face{font-family:Poppins;font-style:normal;font-weight:700;font-display:swap;src:url('fonts/poppins-latin-700-normal.woff2') format('woff2')}
+:root{--ink:#101e3b;--muted:#556783;--blue:#1264ed;--line:#dde6f2;--ice:#f3f8ff;color:var(--ink);background:white;font:400 15px/1.55 Poppins,sans-serif;-webkit-font-smoothing:antialiased;scroll-behavior:smooth;scroll-padding-top:82px}
+*{box-sizing:border-box}
+body,h1,h2,h3,p{margin:0}
+body:has(dialog[open]){overflow:hidden}
+[hidden]{display:none!important}
+button,a,input,select{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}
+a{text-decoration:none}
+button{cursor:pointer;padding:0;border:0;background:none}
+input,select{min-width:0;background:none;border:0}
+input::placeholder{color:#7e8ca2}
+button:disabled{cursor:default;opacity:.5}
+:focus-visible{outline:3px solid #3786f5;outline-offset:4px}
+a,button{transition:background .2s,color .2s,transform .2s,box-shadow .2s}
+.icon{display:inline-block;vertical-align:middle;width:20px;height:20px;flex:none;pointer-events:none}
+.wrap{width:min(1140px,89%);margin-inline:auto}
+.brand{display:inline-flex;align-items:center;font-size:26px;font-weight:700;letter-spacing:-1.25px;gap:8px;line-height:1.3}
+.button,.square,.tg-button{display:inline-flex;align-items:center;justify-content:center;gap:9px;white-space:nowrap;font-weight:600}
+.square{width:36px;height:36px;border-radius:10px;flex:none}
+.square:hover,.secondary{background:var(--ice)}
+.button{padding:0 23px;height:50px;border-radius:13px;font-size:14px}
+.primary{background:linear-gradient(180deg,#227bff 0%,#105bed 100%);color:white;box-shadow:0 4px 10px #1759ef26,inset 0 1px #7dafee}
+.primary:hover:not(:disabled){background:#0a59e7;box-shadow:0 5px 15px #1257d441;transform:translateY(-1px)}
+.secondary:hover{background:#e3efff}
+h1,h2,h3{line-height:1.22;letter-spacing:-.045em}
+h2{font-size:clamp(26px,3vw,37px);font-weight:600}
+h3{font-size:18px;letter-spacing:-.03em;font-weight:600}
+p{color:var(--muted)}
+.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.12em;font-weight:600;color:var(--blue);margin-bottom:13px}
+.notice{font-size:13px;border-radius:10px;background:#fff2ec;padding:12px 16px;color:#9b3513;margin:12px auto}
+.social{font-size:40px;display:inline-grid;place-items:center;width:1em;height:1em;flex:none;color:var(--tone,#2666ed)}
+.social svg{width:100%;height:100%}
+.instagram,.tiktok,.x,.snapchat{border-radius:25%}
+.instagram{background:radial-gradient(circle at 24% 109%,#ffdd55 5%,#ff7a18 23%,#fa2458 45%,#d525a0 63%,#8439dc 83%,#5357dd);color:white}
+.instagram svg{width:72%;height:72%}
+.tiktok,.x{background:#090b12;color:white}
+.tiktok svg{width:61%;height:61%;filter:drop-shadow(.041em .03em #ff2854) drop-shadow(-.04em -.035em #22f4ee)}
+.facebook{--tone:#1579fa;background:white;border-radius:50%}
+.pinterest{--tone:#ec0027;background:white;border-radius:50%}
+.reddit{background:#ff500c;color:white;border-radius:50%}
+.reddit svg{width:73%;height:73%}
+.x svg{width:60%;height:60%}
+.snapchat{background:#ffed00;color:white}
+.snapchat svg{width:72%;height:72%;filter:drop-shadow(.025em 0 #101010) drop-shadow(-.025em 0 #101010) drop-shadow(0 -.025em #101010) drop-shadow(0 .025em #101010)}
+.telegram{--tone:#22a4e7;background:white;border-radius:50%}
+.bluesky{--tone:#1285fe}.youtube{--tone:#fe0030}.twitch{--tone:#9146ff}.vimeo{--tone:#1ab7ea}
+@media(max-width:670px){.brand{font-size:22px;gap:6px}.brand img{width:35px;height:auto}.wrap{width:90%}}
+@media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*,*::before,*::after{transition:none!important;animation:none!important}}

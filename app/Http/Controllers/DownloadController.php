@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\PrepareDownload;
+use App\Media\Activity;
 use App\Media\MediaError;
+use App\Media\StartDownload;
+use App\Media\VideoQuality;
 use App\Models\Download;
 use App\Models\Resolution;
 use Illuminate\Http\JsonResponse;
@@ -13,11 +15,10 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
-use Throwable;
 
 final class DownloadController
 {
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, StartDownload $start): JsonResponse
     {
         $input = $request->validate([
             'resolution_id' => ['required', 'uuid'],
@@ -25,6 +26,9 @@ final class DownloadController
             'positions.*' => ['integer', 'distinct', 'min:1'],
             'format' => ['sometimes', 'in:file,zip'],
         ]);
+        $quality = $request->is('web/*')
+            ? ($request->validate(['quality' => ['sometimes', 'string', 'in:'.implode(',', VideoQuality::OPTIONS)]])['quality'] ?? 'max')
+            : 'max';
         $owner = $request->user()->id;
         $key = $request->header('Idempotency-Key');
         if ($key !== null && ! preg_match('/^[A-Za-z0-9_.:-]{1,128}$/D', $key)) {
@@ -40,31 +44,13 @@ final class DownloadController
         sort($positions);
         $format = $input['format'] ?? (count($positions) > 1 ? 'zip' : 'file');
         if (! $previous) {
-            if ($source->expires_at->isPast()) {
-                throw new MediaError('RESOLUTION_EXPIRED', 'Resolve the post again.', 410);
-            }
-            if (max($positions) > count($source->items) || ($format === 'file' && count($positions) !== 1)) {
-                throw new MediaError('INVALID_SELECTION', 'Choose valid positions and use ZIP for multiple items.');
-            }
-            $identity = ['user_id' => $owner, 'idempotency_key' => $key];
-            $attributes = [
-                'resolution_id' => $source->id, 'platform' => $source->platform, 'format' => $format,
-                'positions' => $positions, 'status' => 'queued', 'expires_at' => now()->addMinutes(15),
-            ];
-            $download = $key ? Download::firstOrCreate($identity, $attributes) : Download::create($identity + $attributes);
+            $download = $start->create($request->user(), $source, $positions, $format, $key, quality: $quality);
             if ($download->wasRecentlyCreated) {
-                try {
-                    PrepareDownload::dispatch($download->id);
-                } catch (Throwable) {
-                    $download->delete();
-                    throw new MediaError('QUEUE_UNAVAILABLE', 'The download queue is unavailable.', 503);
-                }
-
                 return $this->result($download->refresh(), 202);
             }
             $previous = $download;
         }
-        if ($previous->resolution_id !== $input['resolution_id'] || $previous->positions !== $positions || $previous->format !== $format) {
+        if ($previous->quality !== $quality || $previous->resolution_id !== $input['resolution_id'] || $previous->positions !== $positions || $previous->format !== $format) {
             throw new MediaError('IDEMPOTENCY_CONFLICT', 'This key was used for a different selection.', 409);
         }
 
@@ -100,6 +86,9 @@ final class DownloadController
     public function destroy(Request $request, string $id): Response
     {
         $download = Download::where('user_id', $request->user()->id)->findOrFail($id);
+        if (in_array($download->status, ['queued', 'processing'], true)) {
+            Activity::change($download->id, ['status' => 'cancelled']);
+        }
         $download->delete();
         Storage::disk('local')->deleteDirectory($download->directory());
 

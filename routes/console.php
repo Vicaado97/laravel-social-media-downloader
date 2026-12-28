@@ -1,5 +1,6 @@
 <?php
 
+use App\Media\Activity;
 use App\Media\MediaError;
 use App\Media\Originals;
 use App\Media\Platforms;
@@ -7,7 +8,11 @@ use App\Media\Providers\Cobalt;
 use App\Models\Download;
 use App\Models\Resolution;
 use App\Models\User;
+use App\Telegram\Bot;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -72,12 +77,20 @@ Artisan::command('media:original {client} {url} {files?*} {--confirm-clean} {--r
 
 Artisan::command('media:prune', function () {
     $disk = Storage::disk('local');
+    Cache::put('monitor:schedule', now()->timestamp, 720);
+    DB::table('media_activity')->where('created_at', '<', now()->subDays(30))->delete();
+    User::where(fn ($q) => $q->where('name', 'like', 'web:%')->orWhere('name', 'like', 'telegram:%'))
+        ->where('updated_at', '<', now()->subDay())
+        ->whereNotIn('id', Download::select('user_id'))->whereNotIn('id', Resolution::select('user_id'))->delete();
     $count = 0;
     foreach (Download::where('expires_at', '<=', now())->lazyById(100) as $download) {
         if ($disk->exists($download->directory()) && ! $disk->deleteDirectory($download->directory())) {
             $this->warn('Could not remove a download directory.');
 
             continue;
+        }
+        if (in_array($download->status, ['queued', 'processing'], true)) {
+            Activity::change($download->id, ['status' => 'expired']);
         }
         $download->delete();
         $count++;
@@ -95,9 +108,12 @@ Artisan::command('media:doctor', function (Cobalt $cobalt) {
     $ok = true;
     $checks = [
         'APP_KEY' => (bool) config('app.key'),
-        'Tables' => Schema::hasTable('downloads') && Schema::hasTable('personal_access_tokens'),
+        'Tables' => Schema::hasTable('downloads') && Schema::hasTable('personal_access_tokens')
+            && Schema::hasTable('operators') && Schema::hasTable('media_activity'),
+        'Persistent web sessions' => ! in_array(config('session.driver'), [null, 'array'], true),
         'Storage' => is_writable(storage_path('app/private')),
         'ZIP' => class_exists(ZipArchive::class),
+        'FFmpeg' => (new Process([config('media.ffmpeg'), '-version']))->setTimeout(8)->run() === 0,
         'FFprobe' => (new Process([config('media.ffprobe'), '-version']))->setTimeout(8)->run() === 0,
     ];
     foreach ($checks as $label => $passes) {
@@ -123,3 +139,60 @@ Artisan::command('media:doctor', function (Cobalt $cobalt) {
 
     return $ok ? 0 : 1;
 })->purpose('Check runtime, database, storage and Cobalt');
+
+Artisan::command('admin:create {email} {--reset : Replace the password for an existing operator}', function () {
+    $email = strtolower(trim($this->argument('email')));
+    if (strlen($email) > 254 || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $this->error('Enter a valid email address.');
+
+        return 1;
+    }
+    $operators = DB::table('operators')->where('email', $email);
+    $exists = $operators->exists();
+    if ($exists && ! $this->option('reset')) {
+        $this->error('This operator exists. Use --reset to rotate its password.');
+
+        return 1;
+    }
+    $password = (string) $this->secret('Password (12–72 bytes)');
+    if (strlen($password) < 12 || strlen($password) > 72 || ! hash_equals($password, (string) $this->secret('Confirm password'))) {
+        $this->error('Passwords must match and contain 12–72 bytes.');
+
+        return 1;
+    }
+    $attributes = ['password' => Hash::make($password), 'updated_at' => now()];
+    if ($exists) {
+        $operators->update($attributes);
+    } else {
+        $operators->insert(['email' => $email, 'created_at' => now()] + $attributes);
+    }
+    $this->info('Operator saved. Sign in at /admin.');
+})->purpose('Create a dashboard operator or rotate their password');
+
+Artisan::command('telegram:webhook {--remove : Stop receiving updates}', function (Bot $bot) {
+    $origin = rtrim((string) config('app.url'), '/');
+    if (! $bot->configured() || (! $this->option('remove') && ! str_starts_with($origin, 'https://'))) {
+        $this->error('Set a public HTTPS APP_URL, TELEGRAM_BOT_TOKEN and a 32–256 character TELEGRAM_WEBHOOK_SECRET.');
+
+        return 1;
+    }
+    $ok = $this->option('remove') ? $bot->request('deleteWebhook', []) : $bot->request('setWebhook', [
+        'url' => $origin.'/api/telegram/webhook', 'secret_token' => config('telegram.secret'),
+        'allowed_updates' => ['message', 'callback_query'],
+    ]);
+    if (! $ok) {
+        $this->error('Telegram rejected the request or is unreachable. Check the bot configuration and HTTPS endpoint.');
+
+        return 1;
+    }
+    $this->info($this->option('remove') ? 'Webhook removed.' : 'Webhook registered.');
+})->purpose('Register this deployment with Telegram or remove the webhook');
+
+Artisan::command('telegram:check', function (Bot $bot) {
+    $checks = $bot->diagnostics();
+    foreach ($checks as $label => $ok) {
+        $this->line($label.' '.($ok ? 'OK' : 'FAILED'));
+    }
+
+    return in_array(false, $checks, true) ? 1 : 0;
+})->purpose('Verify bot credentials, public username and registered webhook with Telegram');

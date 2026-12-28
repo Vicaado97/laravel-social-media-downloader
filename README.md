@@ -1,10 +1,10 @@
-# Social Media Downloader API
+# Droply · Social Media Downloader
 
-Laravel 13 API for authorized image, video, GIF and mixed gallery downloads. Resolve a link, choose items, then download one file or an ordered ZIP. The server adds no branding. It can prefer a clean source, reject unconfirmed ones or use the source variant.
+Laravel 13 website, API, Telegram bot and monitoring dashboard for authorized image, video, GIF and mixed gallery downloads. Resolve a link, choose items, then download one file or an ordered ZIP. The server adds no branding. It can prefer a clean source, reject unconfirmed ones or use the source variant.
 
-**Status** — This is a working backend for local or self-hosted use. It has six API operations and recognizes 26 source names. Availability varies by post, provider, location and permissions. See [verification results](#verification-results) before promising platform coverage. This repository does not deploy a public service.
+**Status** — This self-hosted application has six versioned API operations and recognizes 26 source names. Availability varies by post, provider, location and permissions. See [verification results](#verification-results) before promising platform coverage. This repository does not deploy a public service.
 
-[OpenAPI 3.1 specification](postman/specs/openapi.yaml) · [HTTP test client](examples/smoke.php) · [Platform rules](app/Media/Platforms.php) · [Environment settings](.env.example)
+[Web downloader](#web-downloader) · [Admin dashboard](#admin-dashboard) · [Telegram bot](#telegram-bot) · [OpenAPI 3.1 specification](postman/specs/openapi.yaml) · [HTTP test client](examples/smoke.php) · [Platform rules](app/Media/Platforms.php) · [Environment settings](.env.example)
 
 ## Start locally
 
@@ -37,7 +37,73 @@ php artisan queue:work --sleep=1 --tries=1 --timeout=240
 php artisan schedule:work
 ```
 
-### Verify a full download
+## Web downloader
+
+Open [the home page](http://127.0.0.1:8000/) once the server and worker are running. Choose **Try example** to load a public-domain photo. Select **Download**, check the selection and save the resulting file. A signed link can be refreshed in the result dialog while its export exists.
+
+The website uses Blade, local Poppins fonts, SVG icons and plain JavaScript. It needs no npm build or client-side API key. It uses separate session-scoped clients under `/web` and Laravel CSRF protection. The original six token and signed URL operations remain under `/api/v1`. API clients, web sessions and Telegram chats have separate job ownership. Named paid-provider credentials and private originals belonging to an API client are never shared with anonymous visitors.
+
+**Best quality** keeps the best file supplied by the provider. Web and Telegram users can choose a cap of 2160p, 1440p, 1080p, 720p, 480p or 360p. Larger videos are resized with FFmpeg to MP4 using H.264 and AAC when audio is present. The limit applies to the shorter side, including portrait videos. Smaller files stay at source resolution. Photo dimensions are preserved. These are quality ceilings, not a list of verified source renditions. Source byte limits still apply before conversion. Install FFmpeg with the `libx264` encoder and set `MEDIA_FFMPEG` and `MEDIA_FFPROBE` if the executables are outside the worker's PATH.
+
+### Upgrade an existing checkout
+
+Back up the database. Keep the existing application key. Change `SESSION_DRIVER=array` to `SESSION_DRIVER=file` in the existing `.env` on a single host, or use shared Redis sessions for multiple hosts. Ensure that the web process can write to `storage/framework/sessions`. The existing setup command does not overwrite an old environment file.
+
+```sh
+git pull --ff-only origin main
+composer install
+php artisan config:clear
+php artisan migrate
+php artisan queue:restart
+php artisan media:doctor
+php artisan test
+```
+
+Start the server, worker and scheduler as shown above. Run production workers under a process supervisor. A frontend and a busy queue must share the same database, cache, key and private storage. Use HTTPS, `APP_DEBUG=false` and secure cookies in production.
+
+## Admin dashboard
+
+Create the first administrator with a hidden password prompt. Replace the example address with your own.
+
+```sh
+php artisan admin:create admin@example.com
+```
+
+Open [the dashboard](http://127.0.0.1:8000/admin). There is no public registration, default password or shared administrator API token. To replace a password and invalidate old operator sessions, use `php artisan admin:create admin@example.com --reset`. Operator access expires after eight hours or earlier if the session expires.
+
+- The dashboard refreshes every 30 seconds while visible. Filter by web, API or Telegram, then choose today, seven days or 30 days. The chart uses UTC. The status filter affects the latest 40 matching events.
+- A request is a download job or a failed provider resolution after recognizing a supported URL. Invalid inputs, duplicate jobs and successful lookups without a download are excluded. Completion means the file was prepared. Telegram upload and fallback link outcomes are reported separately.
+- Health shows the Cobalt connectivity check, queue depth, worker heartbeat, recent cleanup run, bot configuration, storage access and free space. A busy worker may miss a heartbeat. A recent cleanup run can be manual. Telegram configuration alone does not prove delivery.
+- Monitoring retains operational metadata for 30 days. The activity table excludes source URLs, file contents, private links, chat IDs and user names. Scheduled pruning also removes unused anonymous identities. Delivery through Telegram creates a separate copy in that chat.
+
+## Telegram bot
+
+1. Create a bot with [BotFather](https://t.me/BotFather) using `/newbot`. Store its token only on the server. A dedicated bot avoids replacing another integration's webhook.
+2. Serve this application at a public HTTPS origin. Generate a separate random webhook secret with `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"`. Set these values in the server environment or private `.env`.
+
+```dotenv
+APP_URL=https://your-domain.example
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_BOT_USERNAME=
+TELEGRAM_WEBHOOK_SECRET=
+TELEGRAM_UPLOAD_BYTES=50000000
+```
+
+3. Enter the username without the @ sign. Allow HTTPS POST requests to `/api/telegram/webhook` and preserve the `X-Telegram-Bot-Api-Secret-Token` header. Keep a durable shared cache and an asynchronous queue. Run these commands on the deployed server.
+
+```sh
+php artisan config:clear
+php artisan queue:restart
+php artisan telegram:webhook
+php artisan telegram:check
+```
+
+4. Send `/start` to the bot privately, then send one authorized HTTPS post link per message. Confirm the detected platform with **Best** or a resolution button. Video quality applies to videos only. Cancel, duplicate, expired and cross-chat selections cannot trigger a second job. Choices expire after five minutes.
+5. Check the chat for an uploaded file or ordered gallery ZIP and the dashboard for the delivery outcome. The hosted Bot API has a 50 MB document limit. This integration conservatively caps uploads at 50,000,000 bytes, configurable downward. Larger files and failed uploads receive a short-lived HTTPS link when available. Keep these links private. A bot cannot initiate a conversation with a user who has not contacted it.
+
+Use `php artisan telegram:webhook --remove` to stop updates before retiring the bot. Clear its environment values and restart workers. Consult the official [webhook setup](https://core.telegram.org/bots/api#setwebhook), [callback acknowledgement](https://core.telegram.org/bots/api#answercallbackquery) and [document upload](https://core.telegram.org/bots/api#senddocument) references.
+
+## Verify a full download
 
 The included test client submits a [public-domain JPEG](https://commons.wikimedia.org/wiki/File:Example.jpg), waits for the worker, checks the actual transfer and deletes the export. It prints the result without printing the token. Use a fourth terminal.
 
@@ -148,11 +214,14 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | Check | Observed result |
 | --- | --- |
 | Fresh setup | Laravel 13.49, PHP 8.4, SQLite migrations, database queue and real HTTP client |
-| Automated suite | 47 tests, 240 assertions. Includes 30 URL matching cases and mocked provider responses. |
+| Automated suite | 60 tests, 404 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
 | Real file transfer | Wikimedia JPEG, 9,022 bytes, and WebM, 9,500,335 bytes |
 | Real social gallery | Bluesky post through Cobalt 11.7.1, four WebP items in a checked ZIP |
+| Web browser | Chromium desktop and mobile layouts. Saved a real JPEG, selected only images 2 and 4 from a live Bluesky gallery and verified both ZIP entries, then downloaded a 640 × 360 MP4 using the 360p control. |
+| Dashboard | Signed in with a temporary test account, checked the live charts and services, changed filters and confirmed logout blocked further access. |
+| Telegram | Simulated Bot API responses with real Laravel queue, ZIP, upload request and signed link checks. No live bot credentials or registered public webhook were used. |
 | Facebook | A Reel and a watch link resolved as videos. No media transfer verified on these examples. |
-| Instagram | A ten-item mixed carousel and an ordinary video resolved. One Reel provided only its cover and some posts did not resolve. |
+| Instagram | A ten-item mixed carousel and an ordinary video resolved. A Reel returned only its cover on one run and was unavailable on the repeat run. The single photo sample was unavailable. |
 | TikTok | Both live Cobalt examples were unavailable. Clean-variant selection was verified with fixtures. |
 | Credential-based routes | Simulated responses only. No Graph or metered provider credentials used. |
 
@@ -178,4 +247,4 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 
 ## Design references
 
-[YTSave](https://app.ytsave.to/en4/), [SaveTT](https://savett.cc/en1/download-tiktok-slide) and [FastDL](https://fastdl.app/faq) informed the user flow. [gallery-dl](https://github.com/mikf/gallery-dl), [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [MeTube](https://github.com/alexta69/metube) informed gallery, format and queue design. [Cobalt](https://github.com/imputnet/cobalt) is the optional service used by this implementation and carries its own license. Laravel's notice is in [LARAVEL-LICENSE.md](LARAVEL-LICENSE.md).
+[YTSave](https://app.ytsave.to/en4/), [SaveTT](https://savett.cc/en1/download-tiktok-slide) and [FastDL](https://fastdl.app/faq) informed the user flow. [gallery-dl](https://github.com/mikf/gallery-dl), [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [MeTube](https://github.com/alexta69/metube) informed gallery, format and queue design. [Cobalt](https://github.com/imputnet/cobalt) is the optional service used by this implementation and carries its own license. Laravel's notice is in [LARAVEL-LICENSE.md](LARAVEL-LICENSE.md). Poppins, Lucide and Simple Icons notices are in [NOTICES.txt](public/assets/NOTICES.txt).

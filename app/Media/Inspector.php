@@ -33,6 +33,6 @@ final class Inspector
             throw MediaError::invalid();
         }
 
-        return compact('type', 'extension');
+        return compact('type', 'extension') + ($type === 'video' ? $stream : []);
     }
 }
