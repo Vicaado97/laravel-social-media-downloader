@@ -13,8 +13,8 @@ Install Git, PHP 8.3 or newer, Composer 2, FFmpeg with FFprobe and the PHP exten
 Use PowerShell or a Linux terminal.
 
 ```sh
-git clone https://github.com/Vicaado97/social-media-downloader-api.git
-cd social-media-downloader-api
+git clone https://github.com/Vicaado97/laravel-social-media-downloader.git
+cd laravel-social-media-downloader
 composer setup
 docker compose up -d cobalt
 php artisan media:doctor
@@ -250,7 +250,7 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 - Serve only `public/`. Use HTTPS and private shared storage for API and workers. Preserve `APP_KEY`, redact query strings from access logs, restrict outbound network access, monitor disk space, and keep the extraction service unreachable from the public internet. On shared hosting, confirm support for long-lived workers, FFprobe and a separate Cobalt service before deploying.
 
 ```cron
-* * * * * cd /path/to/social-media-downloader-api && /usr/bin/php artisan schedule:run >> /dev/null 2>&1
+* * * * * cd /path/to/laravel-social-media-downloader && /usr/bin/php artisan schedule:run >> /dev/null 2>&1
 ```
 
 | Symptom | Next check |

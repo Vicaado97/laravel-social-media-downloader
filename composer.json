@@ -1,8 +1,8 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "vicaado97/social-media-downloader-api",
+    "name": "vicaado97/laravel-social-media-downloader",
     "type": "project",
-    "description": "Laravel API for authorized downloads of social images, videos and collections.",
+    "description": "Self-hosted Laravel social media downloader with a web UI, REST API, Telegram bot and admin dashboard.",
     "keywords": [
         "laravel",
         "media",

@@ -11,7 +11,7 @@ final class ProviderHttp
     private function client(int $limit, int $timeout): PendingRequest
     {
         return Http::connectTimeout(6)->timeout($timeout)->withoutRedirecting()
-            ->withUserAgent('SocialMediaDownloader/1.0 (+https://github.com/Vicaado97/social-media-downloader-api)')
+            ->withUserAgent('SocialMediaDownloader/1.0 (+https://github.com/Vicaado97/laravel-social-media-downloader)')
             ->withHeaders(['Accept-Encoding' => 'identity'])
             ->withOptions(['decode_content' => false, 'progress' => static function ($total, $received) use ($limit): void {
                 if (max($total, $received) > $limit) {
