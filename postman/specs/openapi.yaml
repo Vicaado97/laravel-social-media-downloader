@@ -1,0 +1,416 @@
+openapi: 3.1.0
+info:
+  title: Social Media Downloader API
+  version: 1.0.0
+  description: |
+    Resolve an authorized social post or approved CDN link into ordered media items.
+    Submit a selection for processing, poll the job and use its temporary file path.
+    Top-level errors describe requests. Failures inside a job appear in data.error.
+servers:
+  - url: http://127.0.0.1:8000/api/v1
+    description: Local Laravel development server
+security:
+  - bearerAuth: []
+paths:
+  /platforms:
+    get:
+      operationId: listPlatforms
+      summary: List configured routes and limits for this client
+      description: Route flags indicate configuration. They do not probe live availability.
+      responses:
+        '200':
+          description: Registered media sources and limits
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, limits]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, media, routes]
+                      properties:
+                        id: { type: string }
+                        media: { type: array, items: { type: string, enum: [image, video, gallery, gif] } }
+                        routes: { type: object, additionalProperties: { type: boolean } }
+                  limits:
+                    type: object
+                    required: [max_items, max_bytes]
+                    properties:
+                      max_items: { type: integer, minimum: 1 }
+                      max_bytes: { type: integer, minimum: 1 }
+              example:
+                data:
+                  - id: instagram
+                    media: [video, image, gallery]
+                    routes: { cobalt: true, scrapecreators: false }
+                limits: { max_bytes: 268435456, max_items: 35 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /resolve:
+    post:
+      operationId: resolvePost
+      summary: Resolve an authorized post or direct link
+      description: |
+        Submit one link. Each position starts at one. Direct links are checked for
+        content type and actual size by the worker. A resolution typically lasts
+        at most five minutes and can expire earlier than that.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolveRequest' }
+            example:
+              url: https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg
+              rights_confirmed: true
+              quality: max
+              watermark: prefer_clean
+      responses:
+        '201':
+          description: Use data.id as resolution_id when creating the download
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResolutionResponse' }
+              example:
+                data:
+                  id: 0193b330-e78a-7542-995c-30caea716834
+                  platform: wikimedia
+                  provider: direct
+                  expires_at: '2026-12-28T10:05:00.000000Z'
+                  items:
+                    - { position: 1, type: image, watermark: unknown }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '410': { $ref: '#/components/responses/Expired' }
+        '422':
+          description: Validation failed, post unavailable or no confirmed clean version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              examples:
+                unavailable:
+                  value:
+                    error: { code: POST_UNAVAILABLE, message: 'The post is missing, restricted or unavailable from this provider.' }
+                clean:
+                  value:
+                    error: { code: CLEAN_COPY_UNAVAILABLE, message: No confirmed watermark-free version is available for this post. }
+                invalid:
+                  value:
+                    error:
+                      code: VALIDATION_FAILED
+                      message: Check the request fields.
+                      fields: { url: [The url field is required.] }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /downloads:
+    post:
+      operationId: createDownload
+      summary: Prepare selected items as one file or an ordered ZIP
+      description: |
+        Omit positions to include everything. Choose a new Idempotency-Key for
+        a different selection. Keys are scoped to the client for the lifetime
+        of the job record. A new job returns 202 even under a synchronous queue.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DownloadRequest' }
+            examples:
+              single:
+                value: { resolution_id: 0193b330-e78a-7542-995c-30caea716834, positions: [1], format: file }
+              gallery:
+                summary: For a separate resolution with at least three items
+                value: { resolution_id: 0193b330-e78a-7542-995c-30caea716835, positions: [1, 3], format: zip }
+      responses:
+        '202':
+          description: Accepted. Use the new data.id to poll the job.
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobResponse' }
+              example:
+                data:
+                  id: 0193b333-72d1-7aef-a48a-84b14b1b0798
+                  platform: wikimedia
+                  status: queued
+                  format: file
+                  processed: 0
+                  total: 1
+                  filename: null
+                  bytes: null
+                  expires_at: '2026-12-28T10:15:00.000000Z'
+                  file_url: null
+                  error: null
+        '200': { $ref: '#/components/responses/Job' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '409':
+          description: Existing idempotency key used for a different selection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+              example:
+                error: { code: IDEMPOTENCY_CONFLICT, message: This key was used for a different selection. }
+        '410': { $ref: '#/components/responses/Expired' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /downloads/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/DownloadId' }
+    get:
+      operationId: getDownload
+      summary: Poll a job or refresh its signed URL
+      responses:
+        '200': { $ref: '#/components/responses/Job' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '410': { $ref: '#/components/responses/Expired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deleteDownload
+      summary: Cancel the job or delete its export and invalidate the file link
+      responses:
+        '204': { description: Deleted }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /downloads/{id}/file:
+    get:
+      operationId: downloadFile
+      summary: Use the entire signed file_url from a completed job
+      description: |
+        Resolve file_url against the API origin. It already includes /api/v1.
+        Use the returned path and query exactly as supplied. No bearer token is
+        needed. The link expires within five minutes or when the job expires.
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/DownloadId' }
+        - name: expires
+          in: query
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: signature
+          in: query
+          required: true
+          schema: { type: string }
+        - name: Range
+          in: header
+          schema: { type: string }
+      responses:
+        '200':
+          description: Private attachment
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            image/*: { schema: { type: string, format: binary } }
+            video/*: { schema: { type: string, format: binary } }
+            application/zip: { schema: { type: string, format: binary } }
+            application/octet-stream: { schema: { type: string, format: binary } }
+        '206':
+          description: Requested byte range
+          content:
+            '*/*': { schema: { type: string, format: binary } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '410': { $ref: '#/components/responses/Expired' }
+        '416': { description: Requested range cannot be satisfied }
+        '429': { $ref: '#/components/responses/RateLimited' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Laravel Sanctum
+  parameters:
+    DownloadId:
+      in: path
+      name: id
+      required: true
+      description: Job UUID returned by POST /downloads
+      schema: { type: string, format: uuid }
+  headers:
+    RetryAfter:
+      description: Suggested delay in seconds for an active job or a throttled request
+      schema: { type: integer, minimum: 0 }
+  schemas:
+    ResolveRequest:
+      type: object
+      required: [url, rights_confirmed]
+      properties:
+        url: { type: string, format: uri, maxLength: 2048, pattern: '^https://' }
+        rights_confirmed:
+          type: boolean
+          const: true
+          description: Only confirm for downloads authorized by the rights holder and source.
+        quality:
+          type: string
+          default: max
+          enum: [max, '2160', '1440', '1080', '720', '480', '360']
+          description: Preference only. No upscaling or resolution guarantee.
+        watermark:
+          type: string
+          default: prefer_clean
+          enum: [prefer_clean, clean_only, source]
+          description: Strict mode requires clean evidence for every item in the post.
+    ResolutionResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, platform, provider, expires_at, items]
+          properties:
+            id: { type: string, format: uuid }
+            platform: { type: string }
+            provider: { type: string, enum: [cobalt, direct, mastodon, graph_photo, scrapecreators, original] }
+            expires_at: { type: string, format: date-time }
+            items:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [position, type, watermark]
+                properties:
+                  position: { type: integer, minimum: 1 }
+                  type: { type: string, enum: [image, video, gif] }
+                  watermark: { type: string, enum: [clean, present, unknown] }
+    DownloadRequest:
+      type: object
+      required: [resolution_id]
+      properties:
+        resolution_id: { type: string, format: uuid }
+        positions:
+          type: array
+          uniqueItems: true
+          minItems: 1
+          items: { type: integer, minimum: 1 }
+          description: Positions in the resolved post. Omit for all items.
+        format:
+          type: string
+          enum: [file, zip]
+          description: Defaults to file for one selection and zip for multiple selections.
+    JobResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, platform, status, format, processed, total, filename, bytes, expires_at, file_url, error]
+          properties:
+            id: { type: string, format: uuid }
+            platform: { type: string }
+            status: { type: string, enum: [queued, processing, completed, failed] }
+            format: { type: string, enum: [file, zip] }
+            processed: { type: integer, minimum: 0 }
+            total: { type: integer, minimum: 1 }
+            filename: { type: [string, 'null'] }
+            bytes: { type: [integer, 'null'], minimum: 1 }
+            expires_at: { type: string, format: date-time, description: Expiry of this job or export. The signed URL has a shorter lifetime. }
+            file_url: { type: [string, 'null'], format: uri-reference }
+            error:
+              oneOf:
+                - { type: 'null' }
+                - { $ref: '#/components/schemas/Failure' }
+    Failure:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        fields:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/Failure' }
+  responses:
+    Job:
+      description: Current job state. File links in examples are illustrative and cannot be redeemed.
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobResponse' }
+          examples:
+            complete:
+              value:
+                data:
+                  id: 0193b333-72d1-7aef-a48a-84b14b1b0798
+                  platform: wikimedia
+                  status: completed
+                  format: file
+                  processed: 1
+                  total: 1
+                  filename: wikimedia-001.jpg
+                  bytes: 9022
+                  expires_at: '2026-12-28T10:30:00.000000Z'
+                  file_url: '/api/v1/downloads/0193b333-72d1-7aef-a48a-84b14b1b0798/file?expires=1798452300&signature=example'
+                  error: null
+            failed:
+              value:
+                data:
+                  id: 0193b333-72d1-7aef-a48a-84b14b1b0799
+                  platform: instagram
+                  status: failed
+                  format: zip
+                  processed: 1
+                  total: 2
+                  filename: null
+                  bytes: null
+                  expires_at: '2026-12-28T10:15:00.000000Z'
+                  file_url: null
+                  error: { code: SOURCE_EXPIRED, message: The media is no longer accessible. Resolve the post again. }
+    Unauthorized:
+      description: Missing or invalid Sanctum token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: Restricted action or invalid file signature
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Missing:
+      description: Resource not found for this client
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Expired:
+      description: Resolution, upstream link or export expired
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Invalid:
+      description: Invalid fields or selection
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimited:
+      description: Rate limit reached
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    BadGateway:
+      description: Provider returned an unsafe, unauthorized or malformed response
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unavailable:
+      description: Provider not configured, provider busy or queue unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
