@@ -1,16 +1,16 @@
-# Droply · Social Media Downloader
+# Droply · Laravel Social Media Downloader
 
 Laravel 13 website, API, Telegram bot and monitoring dashboard for authorized image, video, GIF and mixed gallery downloads. Resolve a link, choose items, then download one file or an ordered ZIP. The server adds no branding. It can prefer a clean source, reject unconfirmed ones or use the source variant.
 
-**Status** — This self-hosted application has six versioned API operations and recognizes 26 source names. Availability varies by post, provider, location and permissions. See [verification results](#verification-results) before promising platform coverage. This repository does not deploy a public service.
+**Status** — This self-hosted application has nine versioned API operations and recognizes 26 source names. Availability varies by post, provider, location and permissions. See [verification results](#verification-results) before promising platform coverage. This repository does not deploy a public service.
 
-[Web downloader](#web-downloader) · [Admin dashboard](#admin-dashboard) · [Telegram bot](#telegram-bot) · [OpenAPI 3.1 specification](postman/specs/openapi.yaml) · [HTTP test client](examples/smoke.php) · [Platform rules](app/Media/Platforms.php) · [Environment settings](.env.example)
+[Web downloader](#web-downloader) · [Profile downloads](#profile-downloads) · [Admin dashboard](#admin-dashboard) · [Telegram bot](#telegram-bot) · [OpenAPI 3.1 specification](postman/specs/openapi.yaml) · [HTTP test client](examples/smoke.php) · [Platform rules](app/Media/Platforms.php) · [Environment settings](.env.example)
 
 ## Start locally
 
 Install Git, PHP 8.3 or newer, Composer 2, FFmpeg with FFprobe and the PHP extensions for Laravel, cURL, fileinfo, PDO SQLite, mbstring, XML and ZIP. Use 64-bit PHP with process execution enabled. Docker Compose runs the optional [Cobalt v11 service](https://github.com/imputnet/cobalt/blob/main/docs/run-an-instance.md) for social links. The application, workers and storage run on the host. No frontend build is required.
 
-Use PowerShell or a Linux terminal with access to the private repository.
+Use PowerShell or a Linux terminal.
 
 ```sh
 git clone https://github.com/Vicaado97/social-media-downloader-api.git
@@ -41,7 +41,7 @@ php artisan schedule:work
 
 Open [the home page](http://127.0.0.1:8000/) once the server and worker are running. Choose **Try example** to load a public-domain photo. Select **Download**, check the selection and save the resulting file. A signed link can be refreshed in the result dialog while its export exists.
 
-The website uses Blade, local Poppins fonts, SVG icons and plain JavaScript. It needs no npm build or client-side API key. It uses separate session-scoped clients under `/web` and Laravel CSRF protection. The original six token and signed URL operations remain under `/api/v1`. API clients, web sessions and Telegram chats have separate job ownership. Named paid-provider credentials and private originals belonging to an API client are never shared with anonymous visitors.
+The website uses Blade, local Poppins fonts, SVG icons and plain JavaScript. It needs no npm build or client-side API key. It uses separate session-scoped clients under `/web` and Laravel CSRF protection. The token and signed URL operations are available under `/api/v1`. API clients, web sessions and Telegram chats have separate job ownership. Named paid-provider credentials and private originals belonging to an API client are never shared with anonymous visitors.
 
 **Best quality** keeps the best file supplied by the provider. Web and Telegram users can choose a cap of 2160p, 1440p, 1080p, 720p, 480p or 360p. Larger videos are resized with FFmpeg to MP4 using H.264 and AAC when audio is present. The limit applies to the shorter side, including portrait videos. Smaller files stay at source resolution. Photo dimensions are preserved. These are quality ceilings, not a list of verified source renditions. Source byte limits still apply before conversion. Install FFmpeg with the `libx264` encoder and set `MEDIA_FFMPEG` and `MEDIA_FFPROBE` if the executables are outside the worker's PATH.
 
@@ -93,6 +93,29 @@ For upgrades, drain previously queued Telegram jobs before switching code. Apply
 
 Official references include [webhook registration](https://core.telegram.org/bots/api#setwebhook), [callback acknowledgements](https://core.telegram.org/bots/api#answercallbackquery) and [file uploads](https://core.telegram.org/bots/api#senddocument).
 
+## Profile downloads
+
+Paste an Instagram profile URL such as `https://www.instagram.com/example/` or a TikTok profile URL such as `https://www.tiktok.com/@example`. Confirm permission and choose **Photos**, **Videos** or **Both**. The website shows progress and numbered ZIP parts, with up to 15 files per part. In Telegram, the bot checks the user's access and the platform switch before processing a request. Each confirmed profile counts as one request toward that user's daily limit.
+
+1. In **Admin → Profiles**, enter a [Scrape Creators](https://scrapecreators.com/) key. Laravel encrypts it using the app key. This is a separate, shared credential for profile exports.
+2. Enable only the channels you want to fund. Website, API and Telegram are off by default. Enabling the website lets anonymous visitors spend the shared budget.
+3. Set the page limit per export (default 5, maximum 100) and the daily page budget across all channels (default 10, resets at midnight UTC). Every page attempt reserves one unit before contacting the provider, even if the request fails. Review the provider's current pricing for [Instagram](https://docs.scrapecreators.com/v2/instagram/user/posts/) and [TikTok](https://docs.scrapecreators.com/v3/tiktok/profile/videos/).
+4. Keep the queue worker and scheduler running. Download the parts promptly, as each archive and its temporary link expire independently. The scan itself expires after 30 minutes.
+
+Use only public posts you own or have permission to save. Exports follow pagination and skip repeated or restricted posts. Limits, unavailable media and failed parts can result in a partial export. Even a completed scan only represents what the provider returned. TikTok can omit posts after full pagination. This feature does not access private accounts.
+
+To start a scan with the API, send a JSON body to `POST /api/v1/profiles`. Use `photos`, `videos` or `both`. Optional `quality` and `watermark` follow the single-post settings.
+
+```json
+{
+  "url": "https://www.instagram.com/example/",
+  "selection": "both",
+  "rights_confirmed": true
+}
+```
+
+Poll `GET /api/v1/profiles/{id}` with the same token. Use each ready part's signed `file_url` as returned. A result can be `processing`, `completed`, `partial` or `failed`. Check `note`, `skipped_posts` and the part errors. Use `DELETE /api/v1/profiles/{id}` to stop further pages and remove the export. Requests already sent to the provider may still count.
+
 ## Verify a full download
 
 The included test client submits a [public-domain JPEG](https://commons.wikimedia.org/wiki/File:Example.jpg), waits for the worker, checks the actual transfer and deletes the export. It prints the result without printing the token. Use a fourth terminal.
@@ -119,7 +142,7 @@ To check your own post before revoking the test token, run `php examples/smoke.p
 
 ## API flow
 
-Use `Accept: application/json` and `Authorization: Bearer <token>` for the first five operations and `Content-Type: application/json` for POST bodies. Use a per-client token issued by `php artisan media:token CLIENT_NAME`. Reusing the same client name issues another token for that same identity. The revoke command invalidates all tokens for the named client. Never ship a shared server credential inside a mobile app or expose it to the browser.
+Use `Accept: application/json` and `Authorization: Bearer <token>` for every operation except the signed file route and `Content-Type: application/json` for POST bodies. Use a per-client token issued by `php artisan media:token CLIENT_NAME`. Reusing the same client name issues another token for that same identity. The revoke command invalidates all tokens for the named client. Never ship a shared server credential inside a mobile app or expose it to the browser.
 
 | Operation | Expected result |
 | --- | --- |
@@ -128,6 +151,9 @@ Use `Accept: application/json` and `Authorization: Bearer <token>` for the first
 | POST `/api/v1/downloads` | 202 with a new job ID. A matching replay of an optional `Idempotency-Key` returns the existing job with 200. |
 | GET `/api/v1/downloads/{id}` | Job state, processed and total items, error or signed file URL. Poll at the suggested `Retry-After` interval. |
 | DELETE `/api/v1/downloads/{id}` | 204. Cancel pending work or remove an export and invalidate further file requests. |
+| POST `/api/v1/profiles` | 202 with a scan ID for an authorized Instagram or TikTok profile. |
+| GET `/api/v1/profiles/{id}` | Progress and numbered ZIP parts. |
+| DELETE `/api/v1/profiles/{id}` | 204. Cancel scanning and remove the parts. |
 | GET `/api/v1/downloads/{id}/file` | Pass the returned signed query exactly. No bearer token is needed. Anyone holding a valid URL can access the file until expiry or deletion. |
 
 ### 1. Resolve a post
@@ -204,7 +230,7 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | Check | Observed result |
 | --- | --- |
 | Fresh setup | Laravel 13.49, PHP 8.4, SQLite migrations, database queue and real HTTP client |
-| Automated suite | 70 tests, 575 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
+| Automated suite | 78 tests, 649 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
 | Real file transfer | Wikimedia JPEG, 9,022 bytes, and WebM, 9,500,335 bytes |
 | Real social gallery | Bluesky post through Cobalt 11.7.1, four WebP items in a checked ZIP |
 | Web browser | Chromium desktop and mobile layouts. Saved a real JPEG, selected only images 2 and 4 from a live Bluesky gallery and verified both ZIP entries, then downloaded a 640 × 360 MP4 using the 360p control. |
@@ -213,6 +239,7 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | Facebook | A Reel and a watch link resolved as videos. No media transfer verified on these examples. |
 | Instagram | A ten-item mixed carousel and an ordinary video resolved. A Reel returned only its cover on one run and was unavailable on the repeat run. The single photo sample was unavailable. |
 | TikTok | Both live Cobalt examples were unavailable. Clean-variant selection was verified with fixtures. |
+| Profile exports | Simulated Instagram and TikTok pages, permission checks, quotas, cancellation and ZIP transfers. Verified the picker, ZIP contents and progress in Chromium. |
 | Credential-based routes | Simulated responses only. No Graph or metered provider credentials used. |
 
 ## Operations

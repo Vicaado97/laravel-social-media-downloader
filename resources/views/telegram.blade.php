@@ -82,6 +82,7 @@
             </form>
             <div class="right-stack">
                 <section class="panel shortcuts">
+                    <a href="/admin/profiles"><span class="badge"><x-icon name="folder-down"/></span><div>Profile downloads<small>Instagram and TikTok exports</small></div><x-icon name="chevron-right"/></a>
                     <a href="/admin/telegram/platforms"><span class="badge"><x-icon name="globe"/></span><div>Platforms<small>{{ count($sources)-count($disabled) }} of {{ count($sources) }} allowed by policy</small></div><x-icon name="chevron-right"/></a>
                     <a href="/admin/telegram/users"><span class="badge"><x-icon name="users"/></span><div>Telegram users<small>{{ $counts['active'] ?? 0 }} active · {{ $pending }} pending · {{ $counts['blocked'] ?? 0 }} blocked</small></div><x-icon name="chevron-right"/></a>
                 </section>

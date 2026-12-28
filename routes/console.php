@@ -6,6 +6,7 @@ use App\Media\Originals;
 use App\Media\Platforms;
 use App\Media\Providers\Cobalt;
 use App\Models\Download;
+use App\Models\ProfileExport;
 use App\Models\Resolution;
 use App\Models\User;
 use App\Telegram\Bot;
@@ -82,7 +83,8 @@ Artisan::command('media:prune', function () {
     DB::table('media_activity')->where('created_at', '<', now()->subDays(30))->delete();
     User::where(fn ($q) => $q->where('name', 'like', 'web:%')->orWhere('name', 'like', 'telegram:%'))
         ->where('updated_at', '<', now()->subDay())
-        ->whereNotIn('id', Download::select('user_id'))->whereNotIn('id', Resolution::select('user_id'))->delete();
+        ->whereNotIn('id', ProfileExport::select('user_id'))->whereNotIn('id', Download::select('user_id'))->whereNotIn('id', Resolution::select('user_id'))->delete();
+    ProfileExport::where('expires_at', '<=', now())->delete();
     $count = 0;
     foreach (Download::where('expires_at', '<=', now())->lazyById(100) as $download) {
         if ($disk->exists($download->directory()) && ! $disk->deleteDirectory($download->directory())) {

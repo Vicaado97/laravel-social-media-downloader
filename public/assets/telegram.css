@@ -122,3 +122,4 @@ dialog::backdrop{background:#10275460;backdrop-filter:blur(4px)}
     #feedback{top:auto;bottom:20px;right:5vw}
 }
 @media(max-width:390px){.tabs{gap:13px}.personal-grid{grid-template-columns:1fr}.connection-header>div{flex-basis:196px}}
+.credential{margin-top:20px}.telegram-admin progress{margin-top:15px}

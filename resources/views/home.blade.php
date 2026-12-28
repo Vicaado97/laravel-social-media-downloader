@@ -2,6 +2,7 @@
 @push('head')
     <link rel="stylesheet" href="/assets/home.css">
     <script src="/assets/home.js" defer></script>
+    <script src="/assets/profiles.js" defer></script>
 @endpush
 @section('content')
 @php
@@ -37,7 +38,7 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
                 <div class="search-bar">
                     <div class="field">
                         <x-icon name="link-2" class="chain"/>
-                        <input type="url" inputmode="url" name="url" id="url" placeholder="Paste your link here..." aria-label="Public post link" autocomplete="off" maxlength="2048" required>
+                        <input type="url" inputmode="url" name="url" id="url" placeholder="{{ $profilesEnabled ? 'Paste a post or profile link...' : 'Paste your link here...' }}" aria-label="Public post link" autocomplete="off" maxlength="2048" required>
                         <button type="button" id="paste"><x-icon name="clipboard"/><span>Paste</span></button>
                         <button type="button" class="square" id="clear" hidden aria-label="Clear link"><x-icon name="x"/></button>
                     </div>
@@ -101,7 +102,8 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
         <div><div class="eyebrow">FAQ</div><h2>Frequently asked<br>questions</h2></div>
         <div>
         @foreach([
-            'What links can I use?' => 'Use a direct public post or supported file link. Private content, login pages and complete profiles are unavailable. A supported platform may still restrict individual posts.',
+            'Can I download a whole profile?' => 'If enabled by the site owner, paste a public Instagram or TikTok profile link and choose photos, videos or both. Only save content with permission. The provider may omit posts, and page limits apply.',
+            'What links can I use?' => 'Use a direct public post or supported file link. Private content and login pages are unavailable. A supported platform may still restrict individual posts.',
             'Can I save photos from a carousel?' => 'Yes. Choose the photos or videos you want after checking the link. Multiple selections download together as a ZIP, in the original order.',
             'Can I download a video without a watermark?' => 'Prefer clean looks for a verified clean source first. Watermark-free only rejects unverified media. Droply adds no branding and keeps any marks already embedded in a file.',
             'Which video quality should I choose?' => 'Best quality keeps the provider’s file. A resolution such as 720p caps the shorter side of the frame. Lower settings can save space, and smaller originals stay at their native size.',
@@ -161,6 +163,14 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
         </div>
         <button class="button primary" id="prepare"><x-icon name="download"/><span>Download</span></button>
     </div>
+    <div id="profile-picker" data-enabled="{{ $profilesEnabled?'1':'0' }}" hidden>
+        <button class="button primary" data-selection="both"><x-icon name="folder-down"/>All photos and videos</button>
+        <button class="button secondary" data-selection="photos"><x-icon name="images"/>Photos only</button>
+        <button class="button secondary" data-selection="videos"><x-icon name="video"/>Videos only</button>
+    </div>
+    <div id="profile-files" hidden></div>
+    <button class="button secondary" id="cancel-profile" hidden>Cancel and delete export</button>
+    <button class="button secondary" id="refresh-profile" hidden>Refresh private links</button>
     <progress id="progress" hidden></progress>
     <button id="cancel" class="button secondary" hidden>Cancel download</button>
     <a class="button primary" id="save" download hidden><x-icon name="download"/>Save to device</a>

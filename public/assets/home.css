@@ -202,3 +202,4 @@ progress{width:100%;height:10px;accent-color:var(--blue);margin:23px 0 0}
     .tile-0,.tile-3{scale:.47}
 }
 @media(max-width:365px){#paste span,.tile-1,.tile-4,.options i{display:none}.navigation{gap:3px}.options{gap:11px}.logos button{font-size:10px}}
+#profile-files{overflow-y:auto;max-height:40dvh}#profile-files .button{font-size:13px}

@@ -114,7 +114,7 @@ async function api(path, method = 'GET', data, key) {
 }
 
 function stage(title, detail, mode = 'busy') {
-    for (const id of ['picker','progress','cancel','save','retry','refresh-link']) $(id).hidden = true;
+    for (const id of ['profile-picker','profile-files','cancel-profile','refresh-profile','picker','progress','cancel','save','retry','refresh-link']) $(id).hidden = true;
     $('result-title').textContent = title;
     $('message').textContent = detail;
     $('result-icon').dataset.mode = mode;
@@ -198,7 +198,7 @@ async function resolveLink() {
         if (active(id)) fail(error, resolveLink);
     }
 }
-$('link-form').onsubmit = event => { event.preventDefault(); resolveLink(); };
+$('link-form').onsubmit = event => { event.preventDefault(); if (typeof isProfile === 'function' && isProfile(input.value.trim())) offerProfile(); else resolveLink(); };
 
 function bytes(size) {
     return size > 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.ceil(size / 1024) + ' KB';

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Social Media Downloader API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Resolve an authorized social post or approved CDN link into ordered media items.
     Submit a selection for processing, poll the job and use its temporary file path.
@@ -12,6 +12,76 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /profiles:
+    post:
+      operationId: createProfileExport
+      summary: Queue a metered public Instagram or TikTok profile export
+      description: Requires the API switch and shared page budget in Admin. Only request posts you have permission to save.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ResolveRequest' }
+                - type: object
+                  required: [selection]
+                  properties:
+                    selection: { type: string, enum: [photos, videos, both] }
+            example:
+              url: https://www.instagram.com/example/
+              rights_confirmed: true
+              selection: both
+      responses:
+        '202':
+          description: Profile scan queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [id, status, platform]
+                    properties:
+                      id: { type: string, format: uuid }
+                      status: { type: string, const: scanning }
+                      platform: { type: string, enum: [instagram, tiktok] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /profiles/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getProfileExport
+      summary: Check scan progress and retrieve signed ZIP paths
+      responses:
+        '200':
+          description: Some posts may be missing even after a completed scan.
+          headers:
+            Retry-After: { $ref: '#/components/headers/RetryAfter' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '410': { $ref: '#/components/responses/Expired' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deleteProfileExport
+      summary: Stop future pages and remove the owner's ZIP parts
+      responses:
+        '204': { description: Export removed }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Missing' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /platforms:
     get:
       operationId: listPlatforms
@@ -243,6 +313,37 @@ components:
       description: Suggested delay in seconds for an active job or a throttled request
       schema: { type: integer, minimum: 0 }
   schemas:
+    ProfileResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [id, platform, status, pages, skipped_posts, note, parts, expires_at]
+          properties:
+            id: { type: string, format: uuid }
+            platform: { type: string, enum: [instagram, tiktok] }
+            status: { type: string, enum: [processing, completed, partial, failed] }
+            pages: { type: integer, minimum: 0 }
+            skipped_posts: { type: integer, minimum: 0 }
+            note: { type: [string, 'null'] }
+            expires_at: { type: string, format: date-time }
+            parts:
+              type: array
+              items:
+                type: object
+                required: [part, status, items, filename, bytes, file_url, error]
+                properties:
+                  part: { type: integer, minimum: 1 }
+                  status: { type: string }
+                  items: { type: integer, minimum: 1 }
+                  filename: { type: [string, 'null'] }
+                  bytes: { type: [integer, 'null'] }
+                  file_url: { type: [string, 'null'], format: uri-reference }
+                  error:
+                    oneOf:
+                      - { type: 'null' }
+                      - { $ref: '#/components/schemas/Failure' }
     ResolveRequest:
       type: object
       required: [url, rights_confirmed]

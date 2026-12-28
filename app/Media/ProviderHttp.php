@@ -20,9 +20,9 @@ final class ProviderHttp
             }]);
     }
 
-    public function json(string $url, ?array $body = null, array $headers = []): array
+    public function json(string $url, ?array $body = null, array $headers = [], int $limit = 2097152): array
     {
-        $http = $this->client(2097152, 25)->acceptJson()->withHeaders($headers);
+        $http = $this->client($limit, 25)->acceptJson()->withHeaders($headers);
         try {
             $response = $body === null ? $http->get($url) : $http->post($url, $body);
             $data = $response->json();

@@ -7,6 +7,7 @@ use App\Media\MediaError;
 use App\Media\MediaFiles;
 use App\Media\VideoQuality;
 use App\Models\Download;
+use App\Models\ProfileExport;
 use App\Models\Resolution;
 use App\Telegram\Access;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
@@ -41,6 +42,9 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
         $saved = false;
         try {
             Access::checkDownload($download);
+            if ($download->profile_id && ! ProfileExport::whereKey($download->profile_id)->where('expires_at', '>', now())->exists()) {
+                throw new MediaError('EXPORT_CANCELLED', 'This profile export ended.');
+            }
             $source = Resolution::where('user_id', $download->user_id)->find($download->resolution_id);
             if (! $source || $source->expires_at->isPast()) {
                 throw new MediaError('SOURCE_EXPIRED', 'Resolve the post again before downloading.', 410);
@@ -70,7 +74,7 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
                 Download::whereKey($this->id)->update(['processed' => count($parts)]);
             }
             if ($download->format === 'zip') {
-                $filename = $download->platform.'-media.zip';
+                $filename = $download->profile_id ? sprintf('%s-part-%03d.zip', $download->platform, $download->part) : $download->platform.'-media.zip';
                 $this->archive($parts, $root.$filename);
             } else {
                 $filename = array_key_first($parts);
