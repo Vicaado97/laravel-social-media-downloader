@@ -7,8 +7,10 @@ use App\Jobs\PrepareDownload;
 use App\Models\Download;
 use App\Models\ProfileExport;
 use App\Models\Resolution;
+use App\Models\ServiceSetting;
 use App\Models\TelegramMember;
 use App\Models\User;
+use App\Telegram\Progress;
 use Throwable;
 
 final class StartDownload
@@ -18,7 +20,11 @@ final class StartDownload
         if ($source->user_id !== $client->id || $source->expires_at->isPast()) {
             throw new MediaError('RESOLUTION_EXPIRED', 'Resolve the post again.', 410);
         }
-        if (! in_array($format, ['file', 'files', 'zip'], true) || ! $positions || min($positions) < 1 || max($positions) > count($source->items) || ($format === 'file' && count($positions) !== 1)) {
+        $policy = ServiceSetting::check($source->platform);
+        if (count($positions) > $policy['max_items']) {
+            throw new MediaError('ITEM_LIMIT', 'Choose fewer items.');
+        }
+        if (! in_array($format, $member ? ['album', 'file', 'files', 'zip'] : ['file', 'files', 'zip'], true) || ! $positions || min($positions) < 1 || max($positions) > count($source->items) || ($format === 'file' && count($positions) !== 1)) {
             throw new MediaError('INVALID_SELECTION', 'Choose valid positions and select individual files or ZIP for multiple items.');
         }
 
@@ -31,6 +37,9 @@ final class StartDownload
         if ($download->wasRecentlyCreated) {
             Activity::start($client, $source->platform, $download);
             try {
+                if ($member) {
+                    Progress::start($download, $member);
+                }
                 $job = new PrepareDownload($download->id);
                 if ($member !== null) {
                     $job->chain([new DeliverTelegram($download->id)]);

@@ -1,5 +1,5 @@
 @extends('layout')
-@section('title','Operator sign-in · Droply')
+@section('title','Operator sign-in · '.\App\Models\ServiceSetting::settings()['name'])
 @section('body','auth')
 @push('head')
 <link rel="stylesheet" href="/assets/admin.css">

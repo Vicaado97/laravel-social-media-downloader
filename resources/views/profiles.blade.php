@@ -1,5 +1,5 @@
 @extends('layout')
-@section('title','Profile downloads · Droply Admin')
+@section('title','Profile downloads · '.\App\Models\ServiceSetting::settings()['name'])
 @section('body','dashboard')
 @push('head')
     <link rel="stylesheet" href="/assets/admin.css">

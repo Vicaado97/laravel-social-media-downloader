@@ -6,6 +6,7 @@
         <a href="/admin#services"><x-icon name="server"/>Services</a>
         <a href="/admin/telegram" @class(['active'=>request()->routeIs('admin.telegram')])><x-icon name="brand-telegram"/>Telegram</a>
         <a href="/admin/profiles" @class(['active'=>request()->routeIs('admin.profiles')])><x-icon name="folder-down"/>Profiles</a>
+        <a href="/admin/system" @class(['active'=>request()->routeIs('admin.system')])><x-icon name="server"/>System controls</a>
         <a href="/" target="_blank" rel="noopener"><x-icon name="arrow-up-right"/>Downloader</a>
     </nav>
     @if(request()->routeIs('admin.overview'))

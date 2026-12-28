@@ -45,7 +45,15 @@ Open [the home page](http://127.0.0.1:8000/) once the server and worker are runn
 
 The website uses Blade, local Poppins fonts, SVG icons and plain JavaScript. It needs no npm build or client-side API key. It uses separate session-scoped clients under `/web` and Laravel CSRF protection. The token and signed URL operations are available under `/api/v1`. API clients, web sessions and Telegram chats have separate job ownership. An API client’s private originals are never shared with anonymous visitors.
 
-**Best quality** keeps the best file supplied by the provider. Web and Telegram users can choose a cap of 2160p, 1440p, 1080p, 720p, 480p or 360p. Larger videos are resized with FFmpeg to MP4 using H.264 and AAC when audio is present. The limit applies to the shorter side, including portrait videos. Smaller files stay at source resolution. Photo dimensions are preserved. These are quality ceilings, not a list of verified source renditions. Source byte limits still apply before conversion. Install FFmpeg with the `libx264` encoder and set `MEDIA_FFMPEG` and `MEDIA_FFPROBE` if the executables are outside the worker's PATH.
+**Best quality** keeps the best file supplied by the provider. Web, API and Telegram users can choose a cap of 2160p, 1440p, 1080p, 720p, 480p or 360p. Larger videos are resized with FFmpeg to MP4 using H.264 and AAC when audio is present. The limit applies to the shorter side, including portrait videos. Smaller files stay at source resolution. Photo dimensions are preserved. These are quality ceilings, not a list of verified source renditions. Source byte limits still apply before conversion. Install FFmpeg with the `libx264` encoder and set `MEDIA_FFMPEG` and `MEDIA_FFPROBE` if the executables are outside the worker's PATH.
+
+### Previews, background jobs and resume
+
+- Choose **Preview** beside a photo or video for a private JPEG thumbnail. The server uses an available cover or reads up to 16 MiB of source media, then caches the thumbnail for up to three minutes. An unavailable preview leaves the download option available.
+- On an enabled Instagram or TikTok profile, select **Choose specific posts** to review public posts, toggle groups and download selected items from the current page. The full export option scans all available pages up to the configured limits. The social network may withhold older posts.
+- Use **Downloads** to return to recent jobs from the same session. A queue worker keeps preparing files after the dialog closes. The page can show a completion alert while open, including when the tab is in the background and browser notifications are enabled. Closing the tab stops browser notifications.
+- The current file shows transfer rate after a measurable interval. Remaining time appears when the server knows the size. The worker retries interrupted or transient media transfers up to twice within its time budget. An expired source requires a fresh lookup.
+- **Save with pause & resume** uses 4 MiB ranges, validates each response and renews a private link when needed. Pause takes effect between blocks. Keep the tab open while paused. Supported browsers write to a file on disk. Without a file picker the in-page control is available for files up to 64 MiB. The standard download button remains available and the HTTP endpoint supports byte ranges for native clients.
 
 ### Upgrade an existing checkout
 
@@ -86,10 +94,21 @@ php artisan admin:create admin@example.com
 
 Open [the dashboard](http://127.0.0.1:8000/admin). There is no public registration, default password or shared administrator API token. To replace a password and invalidate old operator sessions, use `php artisan admin:create admin@example.com --reset`. Operator access expires after eight hours or earlier if the session expires.
 
-- The dashboard refreshes every 30 seconds while visible. Filter by web, API or Telegram, then choose today, seven days or 30 days. The chart uses UTC. The status filter affects the latest 40 matching events.
+- The dashboard refreshes every five seconds while visible. Filter by web, API or Telegram, then choose today, seven days or 30 days. The chart uses UTC. The status filter affects the latest 40 matching events.
 - A request is a download job or a failed provider resolution after recognizing a supported URL. Invalid inputs, duplicate jobs and successful lookups without a download are excluded. Completion means the file was prepared. Telegram upload and fallback link outcomes are reported separately.
 - Health shows the Cobalt connectivity check, queue depth, worker heartbeat, recent cleanup run, bot configuration, storage access and free space. A busy worker may miss a heartbeat. A recent cleanup run can be manual. Telegram configuration alone does not prove delivery.
 - Monitoring retains operational metadata for 30 days. The activity table excludes source URLs, file contents, private links, chat IDs and user names. Scheduled pruning also removes unused anonymous identities. Delivery through Telegram creates a separate copy in that chat.
+
+### System controls
+
+Open **Admin → System controls** at `/admin/system` with an operator account.
+
+- Review current storage, worker reservations, outbound allowance, disk space, up to 50 recent active or failed jobs, and the most frequent issues. The 24-hour completion rate uses completed and failed requests. A platform with no observations is shown separately. Provider reachability can change between requests.
+- Retry a failed preparation up to three times while the job and resolution are valid. Permissions are checked again. An unsuccessful resolution has no job to retry. A manual cleanup runs the same retention rules as `media:prune`, including expired files, orphaned folders and aged monitoring records.
+- Pause a platform across channels, or enable maintenance with a public notice. Existing private links retain their expiry. Per-chat and Telegram-wide restrictions still apply.
+- Set job size and item limits within the server ceilings. File retention is 1–1,440 minutes. The storage budget covers completed exports and active reservations. Leave headroom for temporary files, ZIP assembly, thumbnails, registered originals and the database.
+- Storage and daily outbound limits default to unlimited. Outbound accounting charges authorized file and range response lengths, JPEG previews and attempted Telegram payloads. An interrupted connection or failed upload can still consume quota. Network billing may differ. The daily limit resets at midnight UTC.
+- Update the display name, logo, accent, search title, description and indexing preference. Uploaded logos are public. Use a PNG, JPEG or WebP up to 256 KiB and 1,500 pixels per side.
 
 ## Telegram bot
 
@@ -102,7 +121,9 @@ On a deployed site, sign in and go to **Admin → Telegram → Bot settings**. P
 - Settings are read on each request and queue job. Access is checked again on confirmation, preparation, delivery and signed-link redemption. Already delivered chat files cannot be recalled. An in-flight transfer may already be underway. Pausing or blocking prevents further access while the restriction remains in effect.
 - The directory stores Telegram profiles, encrypted chat IDs, counters, timestamps and restrictions to enforce access. It does not retrieve earlier chat history. These records persist until removed from the database. The separate admin change log is pruned after 90 days. Restrict dashboard access to trusted operators and redact search parameters from server logs.
 
-To test, send `/start` privately, then send an authorized HTTPS post link. Confirm the platform and choose a video quality. Single posts with one item arrive directly. For galleries or profiles, choose **Individual files** or **ZIP archive**. Each individual file arrives as a separate document. The gallery lookup uses one request, even when you choose several files. The hosted upload cap is 50,000,000 bytes, configurable downward. When enabled, oversized exports or failed uploads can receive a private five-minute link. Document uploads and temporary links both count as deliveries.
+To test, send `/start` privately, then send an authorized HTTPS post link. Confirm the platform and choose a video quality. Single posts with one item arrive directly. Choose **Preview first** to request a thumbnail before selecting quality. For galleries or profiles, choose **Individual files**, **ZIP archive** or **Telegram album**. Albums group 2–10 compatible photos and MP4s within the configured size budget. Telegram can compress media. Choose individual documents to preserve files. Incompatible files, single items and rejected groups use document delivery. Each individual file arrives as a separate document. The gallery lookup uses one request, even when you choose several files. The hosted upload cap is 50,000,000 bytes, configurable downward. When enabled, oversized exports or failed uploads can receive a private five-minute link. Document uploads and temporary links both count as deliveries.
+
+The bot edits a progress message while preparing and delivering jobs. Use **Cancel download** or `/cancel` to stop active work. Use `/history` for the current chat’s recent jobs. Removing a job revokes private links. Files that already reached the chat remain there.
 
 For upgrades, drain previously queued Telegram jobs before switching code. Apply migrations, clear stale configuration and restart workers once. Later settings changes require no restart. Environment-only deployments may still set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` (32–256 letters, digits, hyphens or underscores) and `TELEGRAM_UPLOAD_BYTES`. CLI tools include `php artisan telegram:check`, `php artisan telegram:webhook` and `php artisan telegram:webhook --remove`. Use the admin disconnect action for a managed bot.
 
@@ -164,6 +185,10 @@ Use `Accept: application/json` and `Authorization: Bearer <token>` for every ope
 | Operation | Expected result |
 | --- | --- |
 | GET `/api/v1/platforms` | Configured provider flags, potential media types and limits. Call the doctor for a connectivity check. |
+| GET `/api/v1/history` | Up to 40 unexpired downloads and profile exports for this client. |
+| GET `/api/v1/previews/{id}/{position}` | Private JPEG preview for a resolution and one-based item position. |
+| POST `/api/v1/profiles/browse` | Use `url`, `rights_confirmed`, `selection` and optional `watermark`. Repeat with the same fields and the returned `next` token for more. Submit the page’s resolution ID and selected positions to the download endpoint. |
+| POST `/api/v1/downloads/{id}/retry` | Requeue a failed job if its source is still valid, up to three times. |
 | POST `/api/v1/resolve` | 201 with a resolution ID, platform, provider, expiry and one-based item positions. |
 | POST `/api/v1/downloads` | 202 with a new job ID. A matching replay of an optional `Idempotency-Key` returns the existing job with 200. |
 | GET `/api/v1/downloads/{id}` | Job state, processed and total items, error or signed file URLs. Poll at the suggested `Retry-After` interval. |
@@ -202,6 +227,8 @@ Substitute the **resolution** ID from the previous response. Omit `positions` to
 
 Use a fresh `Idempotency-Key` header for a new request. Reuse the same key and payload after a connection error. A different selection with the same active key returns 409.
 
+The optional `quality` field on `POST /downloads` enforces a local video size cap. Use the same string choices as in step 1. The default is `max`. During a transfer, `data.transfer` may contain the current position, received and total bytes, bytes per second and estimated seconds remaining. Profile parts expose the same fields.
+
 ### 3. Poll and save
 
 Poll using the **download** ID from step 2. The job moves from `queued` to `processing` and then to `completed` or `failed`. An HTTP 200 on the polling endpoint may describe a failed job. Inspect `data.status` and `data.error`. On completion, join `data.file_url` or each `data.files[].file_url` to the API origin. The path already contains `/api/v1`. Poll again for a new signed URL while the export remains available.
@@ -215,6 +242,7 @@ Poll using the **download** ID from step 2. The job moves from `queued` to `proc
 | Conditional Cobalt | YouTube and Shorts | Remote YouTube processing is off by default. Only enable it for authorized use. |
 | Native | Public, non-sensitive `mastodon.social` statuses with approved attachment hosts | Other Mastodon instances are outside this allowlist. |
 | Native | Full Instagram and TikTok post URLs and public profiles | Reads the public pages on your server, including embedded media, slideshows and carousels. A post may be missing or restricted. |
+| Native fallback | Reddit public image posts, galleries and silent clips, Snapchat Spotlight, OK.ru, Bilibili, VK and Newgrounds | Requires matching public post data and supported media hosts. Bilibili requires download permission and an eligible single stream. A page may be restricted, removed or lack an accessible file. |
 | Native | Facebook photo ID links | The public page must identify the requested photo and link to a Facebook media host. |
 | Direct files | Reddit, Pinterest, X, Imgur, Tenor, Giphy, Wikimedia Commons and Flickr | Exact approved CDN hosts and media paths. A regular gallery webpage is distinct from a direct file. |
 
@@ -224,7 +252,7 @@ Poll using the **download** ID from step 2. The job moves from `queued` to `proc
 - `clean_only` requires evidence for every resolved item. The API returns `422 CLEAN_COPY_UNAVAILABLE` if the provider cannot confirm that an item is clean.
 - `source` requests the ordinary provider variant and skips registered originals.
 
-The app preserves existing attribution. The local Cobalt service labels its output `unknown`. Native TikTok processing requires an explicit watermark flag to label a video `clean` or `present`. Otherwise it uses `unknown`. Strict mode may return no files, particularly on Instagram. Registered originals apply to single posts.
+The app preserves existing attribution. The local Cobalt service labels its output `unknown`. Native TikTok and Instagram processing requires explicit source metadata to label a file `clean` or `present`. Otherwise it uses `unknown`. Strict mode may return no files, particularly on Instagram. Registered originals apply to single posts.
 
 To link verified originals to a client, first create that client with the token command. Run the following with your own URLs and local filenames. Use the same post URL for registration and resolution. The server stores the files privately until removed.
 
@@ -247,12 +275,15 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | Check | Observed result |
 | --- | --- |
 | Fresh setup | Laravel 13.49, PHP 8.4, SQLite migrations, database queue and real HTTP client |
-| Automated suite | 90 tests, 827 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
+| Automated suite | 106 tests, 1,056 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
 | Real file transfer | Wikimedia JPEG, 9,022 bytes, and WebM, 9,500,335 bytes |
 | Real social gallery | Bluesky post through Cobalt 11.7.1, four WebP items in a checked ZIP |
 | Web browser | Chromium desktop and mobile layouts. Saved a real JPEG, selected only images 2 and 4 from a live Bluesky gallery and verified both ZIP entries, then downloaded a 640 × 360 MP4 using the 360p control. |
 | Dashboard | Signed in with a temporary test account, checked the live charts and services, changed filters and confirmed logout blocked further access. |
-| Telegram | Simulated Bot API responses with real Laravel queue, delivery choice, per-file and ZIP upload requests, signed links and replay protection. No live bot credentials or registered public webhook were used. |
+| Transfer recovery | Chromium resumed a 9 MiB test file after a simulated interruption and expired signed URL. Verified every byte and the recorded range usage. |
+| Operations | Tested desktop and mobile system settings, maintenance, health reporting, cleanup, retry rules, admin access and storage limits. |
+| Additional live checks | Downloaded an image from an X post and direct images from Reddit and Pinterest. Reddit post requests were denied. Facebook photo and Snapchat samples were unavailable. VK and Newgrounds declined requests. Bilibili and OK.ru returned video sources, with no file transfer verified. |
+| Telegram | Simulated Bot API responses with real Laravel queue, thumbnail, progress edits, cancellation, history, album, document and ZIP requests, signed links and replay protection. No live bot credentials or registered public webhook were used. |
 | Facebook | A Reel and a watch link resolved as videos. No media transfer verified on these examples. |
 | Instagram | The native reader resolved a standalone image. A live public profile shared six recent posts. Three photos passed ZIP verification, two video links resolved and one video was restricted. Instagram did not expose older posts. |
 | TikTok | The native reader listed 78 distinct posts across six pages on the tested profile. A single video and a four-image post resolved. Two pages of photos produced ZIPs of 11 and 5 images. |

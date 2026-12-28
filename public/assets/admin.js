@@ -97,5 +97,5 @@ function highlight() {
 addEventListener('hashchange', highlight);
 highlight();
 refresh();
-setInterval(() => { if (!document.hidden && !byId('refresh').disabled) refresh(); }, 30000);
+setInterval(() => { if (!document.hidden && !byId('refresh').disabled) refresh(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

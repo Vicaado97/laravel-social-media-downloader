@@ -28,6 +28,6 @@ final class TelegramSetting extends Model
 
     public function greeting(): string
     {
-        return $this->welcome ?: 'Send one public post link you have permission to download. I’ll identify the platform and ask you to confirm before downloading.';
+        return $this->welcome ?: 'Send one public post link you have permission to download. I’ll identify the platform and ask you to confirm before downloading.'."\n\n/history · Recent downloads\n/cancel · Stop a job";
     }
 }

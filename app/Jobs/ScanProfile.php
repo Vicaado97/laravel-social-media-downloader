@@ -10,10 +10,12 @@ use App\Models\Download;
 use App\Models\ProfileExport;
 use App\Models\ProfileSetting;
 use App\Models\Resolution;
+use App\Models\ServiceSetting;
 use App\Models\TelegramMember;
 use App\Models\User;
 use App\Telegram\Access;
 use App\Telegram\Bot;
+use App\Telegram\Progress;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -42,6 +44,7 @@ final class ScanProfile implements ShouldBeEncrypted, ShouldQueue
             if ($member) {
                 Access::check(new Bot, $member, $export->platform);
             }
+            $limits = ServiceSetting::check($export->platform);
             $policy = ProfileSetting::allowed($export->channel);
             if ($export->pages >= $policy->page_limit) {
                 $this->finish($export, 'The configured page limit was reached.');
@@ -81,7 +84,7 @@ final class ScanProfile implements ShouldBeEncrypted, ShouldQueue
             }
             $client = User::findOrFail($export->user_id);
             $part = Download::where('profile_id', $export->id)->max('part') ?? 0;
-            foreach (array_chunk($items, min(15, config('media.max_items'))) as $chunk) {
+            foreach (array_chunk($items, min($export->format === 'album' ? 10 : 15, $limits['max_items'])) as $chunk) {
                 if (! ProfileExport::whereKey($this->id)->where('status', 'scanning')->exists()) {
                     return;
                 }
@@ -91,6 +94,7 @@ final class ScanProfile implements ShouldBeEncrypted, ShouldQueue
                     export: $export, part: ++$part);
             }
             $export->update(['pages' => $export->pages + 1, 'skipped' => $export->skipped + $skipped]);
+            Progress::update($export, 'Scanned '.count($this->seen).' posts. Preparing eligible files…');
             if (! $more) {
                 $this->finish($export, $total > count($this->seen) ? 'The network returned fewer posts than the profile lists.' : null);
             } elseif ($export->pages >= $policy->page_limit) {
@@ -116,9 +120,10 @@ final class ScanProfile implements ShouldBeEncrypted, ShouldQueue
             $member = TelegramMember::find($export->telegram_member_id);
             $bot = new Bot;
             if ($member && $member->bot_id === $bot->id() && $member->status === 'active' && $bot->active()) {
+                Progress::report($export);
                 $pages = trans_choice('{1} 1 page|[0,*] :count pages', $export->pages);
-                $parts = $export->format === 'files'
-                    ? trans_choice('{1} 1 individual file|[0,*] :count individual files', Download::where('profile_id', $export->id)->get(['positions'])->sum(fn ($job) => count($job->positions)))
+                $parts = $export->format !== 'zip'
+                    ? trans_choice('{1} 1 file|[0,*] :count files', Download::where('profile_id', $export->id)->get(['positions'])->sum(fn ($job) => count($job->positions)))
                     : trans_choice('{1} 1 ZIP part|[0,*] :count ZIP parts', $count);
                 $skipped = trans_choice('{1} 1 post|[0,*] :count posts', $export->skipped);
                 $bot->say($member->chat_id, trim("Scanned $pages. $skipped skipped. $parts requested. ".$note));

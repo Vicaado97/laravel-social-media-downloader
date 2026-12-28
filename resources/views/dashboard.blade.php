@@ -1,9 +1,9 @@
 @extends('layout')
-@section('title','System overview · Droply')
+@section('title','System overview · '.\App\Models\ServiceSetting::settings()['name'])
 @section('body','dashboard')
 @push('head')
 <link rel="stylesheet" href="/assets/admin.css">
-<script src="/assets/admin.js?v=2" defer></script>
+<script src="/assets/admin.js?v=3" defer></script>
 @endpush
 @section('content')
 @include('admin-sidebar')
@@ -16,7 +16,7 @@
             <button id="refresh" class="square" aria-label="Refresh dashboard"><x-icon name="refresh-cw"/></button>
         </div>
     </header>
-    <div class="sync" role="status" id="updated">Loading dashboard…</div>
+    <div class="sync"><span role="status" id="updated">Loading dashboard…</span> · <a href="/admin/system" style="color:var(--blue);font-weight:600">System controls &amp; live jobs ↗</a></div>
     <div class="metrics">
         @foreach([['requests','Requests','chart-column'],['completed','Jobs completed','circle-check'],['failed','Failed requests','triangle-alert'],['bytes','Data prepared','hard-drive']] as [$id,$title,$icon])
         <div class="panel metric"><div><span class="badge"><x-icon :name="$icon"/></span>{{ $title }}</div><strong id="{{ $id }}">—</strong></div>

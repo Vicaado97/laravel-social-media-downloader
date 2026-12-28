@@ -112,7 +112,7 @@ Artisan::command('media:doctor', function (Cobalt $cobalt) {
     $checks = [
         'APP_KEY' => (bool) config('app.key'),
         'Tables' => Schema::hasTable('downloads') && Schema::hasTable('personal_access_tokens')
-            && Schema::hasTable('operators') && Schema::hasTable('media_activity'),
+            && Schema::hasTable('operators') && Schema::hasTable('media_activity') && Schema::hasTable('service_settings') && Schema::hasColumn('downloads', 'reserved'),
         'Persistent web sessions' => ! in_array(config('session.driver'), [null, 'array'], true),
         'Storage' => is_writable(storage_path('app/private')),
         'HTML parsing' => class_exists(DOMDocument::class),

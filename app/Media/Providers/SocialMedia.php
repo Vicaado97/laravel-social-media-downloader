@@ -13,6 +13,10 @@ final class SocialMedia
 
     public function supports(Source $source): bool
     {
+        if ($source->provider === 'cobalt' && in_array($source->platform, PublicPosts::PLATFORMS, true)) {
+            return true;
+        }
+
         return match ($source->platform) {
             'facebook' => $source->provider === 'public_page',
             'instagram' => (bool) preg_match('~/(?:p|reels?|tv)/([\w-]+)$~D', $source->url),
@@ -21,8 +25,11 @@ final class SocialMedia
         };
     }
 
-    public function resolve(Source $source, string $watermark): array
+    public function resolve(Source $source, string $watermark, string $quality = 'max'): array
     {
+        if (in_array($source->platform, PublicPosts::PLATFORMS, true)) {
+            return app(PublicPosts::class)->resolve($source, $quality);
+        }
         if ($source->platform === 'facebook' && $source->provider === 'public_page') {
             $doc = PublicPage::xpath($this->http->page($source->url));
             $canonical = $doc->evaluate('string(//meta[@property="og:url"]/@content)');
@@ -76,9 +83,6 @@ final class SocialMedia
         if ($platform === 'tiktok') {
             return $this->tiktokItems($post, $selection, $watermark);
         }
-        if ($watermark === 'clean_only') {
-            throw new MediaError('CLEAN_COPY_UNAVAILABLE', 'Instagram did not verify a clean copy.');
-        }
         $items = [];
         $wantsVideo = $selection !== 'photos';
         // The profile grid may expose only a cover for a video or carousel.
@@ -113,7 +117,15 @@ final class SocialMedia
             }
             $url = $video ? ($node['video_url'] ?? $node['video_versions'][0]['url'] ?? null)
                 : ($node['display_url'] ?? $node['image_versions2']['candidates'][0]['url'] ?? null);
-            $items[] = $this->item('instagram', $video ? 'video' : 'image', $url);
+            $status = $this->watermark($node);
+            if ($watermark === 'clean_only' && $status !== 'clean') {
+                throw new MediaError('CLEAN_COPY_UNAVAILABLE', 'Instagram did not verify a clean copy.');
+            }
+            $item = $this->item('instagram', $video ? 'video' : 'image', $url, $status);
+            if ($video && isset($node['display_url'])) {
+                $item['cover'] = $node['display_url'];
+            }
+            $items[] = $item;
         }
 
         return $items;
@@ -129,16 +141,17 @@ final class SocialMedia
             if (! is_array($images) || ! $images || ! array_is_list($images) || count($images) > 35) {
                 throw MediaError::invalid();
             }
-            if ($watermark === 'clean_only') {
-                throw new MediaError('CLEAN_COPY_UNAVAILABLE', 'TikTok did not verify a clean copy.');
-            }
             $items = [];
             foreach ($images as $image) {
                 if (! is_array($image)) {
                     throw MediaError::invalid();
                 }
                 $this->permitted($image);
-                $items[] = $this->item('tiktok', 'image', $image['imageURL']['urlList'][0] ?? null);
+                $status = $this->watermark($image);
+                if ($watermark === 'clean_only' && $status !== 'clean') {
+                    throw new MediaError('CLEAN_COPY_UNAVAILABLE', 'TikTok did not verify a clean copy.');
+                }
+                $items[] = $this->item('tiktok', 'image', $image['imageURL']['urlList'][0] ?? null, $status);
             }
 
             return $items;
@@ -148,14 +161,40 @@ final class SocialMedia
         }
         $video = $post['video'] ?? [];
         $url = $video['playAddr'] ?? $video['downloadAddr'] ?? null;
-        $status = match ($video['hasWatermark'] ?? null) {
-            true => 'present', false => 'clean', default => 'unknown'
-        };
+        $status = $this->watermark($video);
+        if ($watermark !== 'source' && $status !== 'clean') {
+            foreach ($video['bitrateInfo'] ?? [] as $variant) {
+                if (! is_array($variant) || $this->watermark($variant) !== 'clean') {
+                    continue;
+                }
+                $candidate = $variant['PlayAddr']['UrlList'][0] ?? null;
+                if (is_string($candidate)) {
+                    $url = $candidate;
+                    $status = 'clean';
+                    break;
+                }
+            }
+        }
         if ($watermark === 'clean_only' && $status !== 'clean') {
             throw new MediaError('CLEAN_COPY_UNAVAILABLE', 'TikTok did not verify a clean copy.');
         }
 
-        return [$this->item('tiktok', 'video', $url, $status)];
+        $item = $this->item('tiktok', 'video', $url, $status);
+        if (is_string($video['cover'] ?? null)) {
+            $item['cover'] = $video['cover'];
+        }
+
+        return [$item];
+    }
+
+    private function watermark(array $metadata): string
+    {
+        $flags = [$metadata['hasWatermark'] ?? null, $metadata['has_watermark'] ?? null, $metadata['is_watermarked'] ?? null];
+        if (in_array(true, $flags, true)) {
+            return 'present';
+        }
+
+        return in_array(false, $flags, true) ? 'clean' : 'unknown';
     }
 
     private function item(string $platform, string $type, mixed $url, string $watermark = 'unknown'): array
@@ -167,6 +206,9 @@ final class SocialMedia
 
     public function validate(mixed $url, string $platform): string
     {
+        if (in_array($platform, PublicPosts::PLATFORMS, true)) {
+            return PublicPosts::validate($url, $platform);
+        }
         $domain = match ($platform) {
             'tiktok' => '(?:tiktokcdn(?:-eu|-us)?\.com|tiktokv\.com|tiktok\.com|muscdn\.com)',
             'instagram' => '(?:cdninstagram\.com|fbcdn\.net)',

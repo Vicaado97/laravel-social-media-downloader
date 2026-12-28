@@ -143,7 +143,8 @@ function workProgress(step, label, done = 0, total = 0, scanning = false) {
     }
 }
 function stage(title, detail, mode = 'busy', progress = null) {
-    for (const id of ['profile-picker','profile-files','cancel-profile','refresh-profile','picker','work','cancel','save','retry','refresh-link']) $(id).hidden = true;
+    $('result').querySelectorAll('.controlled-save').forEach(button => button.remove());
+    for (const id of ['speed','background','profile-picker','profile-files','cancel-profile','refresh-profile','picker','work','cancel','save','retry','refresh-link']) $(id).hidden = true;
     $('result-title').textContent = title;
     $('message').textContent = detail;
     $('result-icon').dataset.mode = mode;
@@ -196,6 +197,8 @@ function picker() {
     const name = document.querySelector('[data-source="' + resolution.platform + '"] span:last-child')?.firstChild.textContent.trim() || resolution.platform;
     stage(name + ' · ' + resolution.items.length + (resolution.items.length === 1 ? ' item' : ' items'), 'Select the media you want to save.', 'pick');
     $('picker').hidden = false;
+    $('paging').hidden = !resolution.page;
+    if (resolution.page) updatePageControls();
     $('items').replaceChildren();
     for (const item of resolution.items) {
         const label = document.createElement('label');
@@ -216,7 +219,7 @@ function picker() {
         box.value = item.position;
         box.onchange = selection;
         label.append(icon, text, box);
-        $('items').append(label);
+        addPreviewRow(label,item);
     }
     selection();
 }
@@ -242,7 +245,7 @@ $('link-form').onsubmit = event => { event.preventDefault(); if (typeof isProfil
 function bytes(size) {
     return size > 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.ceil(size / 1024) + ' KB';
 }
-function appendFile(list, file) {
+function appendFile(list, file, jobId) {
     const row = $('file-row').content.firstElementChild.cloneNode(true);
     row.href = file.file_url;
     row.download = file.filename;
@@ -253,6 +256,7 @@ function appendFile(list, file) {
     row.querySelector('b').textContent = file.filename;
     row.querySelector('small').textContent = ext + ' · ' + bytes(file.bytes);
     list.append(row);
+    controlledSave(row, file, jobId);
 }
 async function watch(id, data) {
     if (!active(id)) return;
@@ -265,29 +269,31 @@ async function watch(id, data) {
                 stage('Your files are ready', job.files.length + ' files · ' + bytes(job.bytes) + '. Tap a file to save it. Links last up to 5 minutes.', 'ready');
                 const list = $('profile-files');
                 list.replaceChildren();
-                job.files.forEach(file => appendFile(list, file));
+                job.files.forEach(file => appendFile(list, file, job.id));
                 list.hidden = $('refresh-link').hidden = false;
                 return;
             }
             stage('Your download is ready', job.filename + ' · ' + bytes(job.bytes) + '. This private link lasts up to 5 minutes.', 'ready');
             $('save').href = job.file_url;
             $('save').download = job.filename;
+            controlledSave($('save'), job, job.id);
             $('save').hidden = $('refresh-link').hidden = false;
             return;
         }
         if (job.status === 'failed') {
-            fail(Error(job.error?.message || 'Unable to prepare the file.'), resolveLink);
+            fail(Error(job.error?.message || 'Unable to prepare the file.'), () => retryDownload(download));
             return;
         }
         const queued = job.status === 'queued';
         const packing = job.format === 'zip' && job.processed === job.total;
-        const detail = queued ? 'Your selection is queued. Keep this window open.' :
+        const detail = queued ? 'Your selection is queued. You can leave this window.' :
             packing ? 'All selected files are prepared. Creating your ZIP archive.' :
-            job.total === 1 ? 'Preparing your file. Keep this window open.' : 'Preparing your selection. Keep this window open.';
+            job.total === 1 ? 'Your file is being prepared.' : 'You can reopen this job from Downloads.';
         const label = queued ? 'Waiting for a worker' : packing ? 'Creating ZIP' : job.total === 1 ?
             'Processing file' : job.processed + ' of ' + job.total + ' files prepared';
         stage(queued ? 'In the queue' : packing ? 'Finishing up…' : 'Preparing files…', detail, 'busy',
             ['prepare', label, job.processed, queued ? 0 : job.total]);
+        showTransfer(job.transfer);
         $('cancel').hidden = false;
         timer = setTimeout(() => watch(id), 2000);
     } catch (error) {
@@ -304,6 +310,7 @@ $('prepare').onclick = async function prepare() {
     stage('Starting download…', 'Sending your selection to the download queue.', 'busy', ['prepare','Submitting selection']);
     try {
         const job = await api('downloads', 'POST', {resolution_id:resolution.id, positions, quality, format}, requestKey);
+        trackJob(job.id);
         if (!active(id)) return;
         download = job.id;
         watch(id, job);

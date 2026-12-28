@@ -1,0 +1,24 @@
+#operations .panel{margin-bottom:18px}
+#operations .metric{margin:0}
+#operations .metrics{margin-bottom:18px}
+#operations .metric strong{font-size:clamp(17px,2vw,25px)}
+#operations .button{height:40px;font-size:13px;padding:0 17px;border-radius:11px}
+#operations a:not(.button),.action{color:var(--blue);font-weight:600}
+.action{background:var(--ice);border-radius:9px;padding:9px 13px;font-size:12px}
+#operations .heading{flex-wrap:wrap}
+#operations .hint{color:var(--muted);font-size:12px;margin:7px 0 13px}
+#operations .flash{padding:12px 16px;margin:12px 0 20px;border-radius:12px;overflow-wrap:anywhere}
+.sources,.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:12px;margin-top:18px}
+.source{display:flex;justify-content:space-between;gap:8px;align-items:center;background:#f6f9fe;border-radius:12px;padding:10px 13px}
+.source:has(input:checked){background:#fff3ee}
+.source strong{font-weight:600}
+.source small,.fields small{display:block;font-weight:400}
+#operations label{display:block;font-weight:500;min-width:0}
+#operations .check{display:flex;align-items:center;gap:7px;font-weight:400;font-size:12px;cursor:pointer;padding:11px 0}
+#operations input:not([type=checkbox]),#operations textarea{background:white;display:block;padding:9px 12px;font:inherit;font-weight:400;width:100%;border:1px solid var(--line);border-radius:10px;margin:6px 0}
+#operations textarea{min-height:90px;resize:vertical}
+#operations input[type=color]{height:42px;padding:4px}
+#operations input[type=checkbox]{accent-color:var(--blue);margin:0;width:17px;height:17px}
+.wide{grid-column:1/-1}
+.form-actions{position:sticky;bottom:12px;background:#fff;box-shadow:0 4px 20px #172e5914;display:flex;align-items:center;justify-content:flex-end;gap:20px;font-size:12px;padding:12px 18px;border:1px solid var(--line);border-radius:15px}
+@media(max-width:650px){#operations header{align-items:start;gap:6px}#operations h1{font-size:22px}#operations .panel{padding:15px}#operations .button{padding:0 12px}#operations .form-actions{padding:10px;justify-content:space-between}}

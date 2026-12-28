@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\TelegramUpdate;
 use App\Models\TelegramMember;
 use App\Telegram\Bot;
+use App\Telegram\Progress;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
@@ -50,6 +51,12 @@ final class TelegramController
             RateLimiter::hit($rate);
             $sender = $callback['from'] ?? $message['from'];
             $member = TelegramMember::observeChat($bot, (string) $chat, $sender);
+            // A busy worker may be transferring this very file. Revoke it immediately.
+            if ($callback && str_starts_with($text, 'stop:')) {
+                Progress::cancel($member, $text);
+
+                return $ack;
+            }
             TelegramUpdate::dispatch($member->id, trim($text), $callbackId !== null);
         } catch (Throwable) {
             Cache::forget($key);

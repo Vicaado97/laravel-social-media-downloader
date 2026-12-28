@@ -13,9 +13,9 @@ final class Platforms
         'facebook' => ['facebook.com www.facebook.com m.facebook.com web.facebook.com fb.watch', '(?:[\w.]+/videos/(?:[\w.-]+/)?\d+|reel/\d+|share/[vr]/[\w-]+|[\w-]+)', 'video image'],
         'x' => ['x.com www.x.com twitter.com www.twitter.com mobile.twitter.com', '\w+/status/\d+(?:/(?:photo|video)/\d+)?', 'video image gallery'],
         'pinterest' => ['pinterest.com www.pinterest.com pin.it', '(?:pin/[\w-]+|[\w-]+)', 'video image gif'],
-        'reddit' => ['reddit.com www.reddit.com old.reddit.com v.redd.it', '(?:(?:(?:r|user)/[\w-]+/)?comments/\w+(?:/[\w-]+)?|r/[\w-]+/s/\w+|\w+)', 'video gif image'],
+        'reddit' => ['reddit.com www.reddit.com old.reddit.com v.redd.it', '(?:gallery/[a-z0-9]+|(?:(?:r|user)/[\w-]+/)?comments/\w+(?:/[\w-]+)?|r/[\w-]+/s/\w+|\w+)', 'video gif image'],
         'bluesky' => ['bsky.app', 'profile/[\w.:-]+/post/[\w-]+', 'video image gallery'],
-        'snapchat' => ['snapchat.com www.snapchat.com story.snapchat.com t.snapchat.com', '(?:(?:spotlight|t|o)/[\w-]+|(?:add|u)/[\w.]+/[\w-]+|[\w-]+)', 'video image gallery'],
+        'snapchat' => ['snapchat.com www.snapchat.com story.snapchat.com t.snapchat.com', '(?:@[\w.-]+/spotlight/[\w-]+|(?:spotlight|t|o)/[\w-]+|(?:add|u)/[\w.]+(?:/[\w-]+)?|[\w-]+)', 'video image gallery'],
         'vimeo' => ['vimeo.com www.vimeo.com player.vimeo.com', '(?:video/)?\d+', 'video'],
         'dailymotion' => ['dailymotion.com www.dailymotion.com dai.ly', '(?:video/)?[\w-]+', 'video'],
         'twitch' => ['twitch.tv www.twitch.tv clips.twitch.tv', '(?:\w+/clip/)?[\w-]+', 'video'],
@@ -46,7 +46,7 @@ final class Platforms
         $rows = [];
         foreach (self::POSTS as $id => [$hosts,,$media]) {
             $routes = ['cobalt' => Cobalt::configured() && ($id !== 'youtube' || config('media.youtube'))];
-            if (in_array($id, ['instagram', 'tiktok', 'facebook'], true)) {
+            if (in_array($id, ['instagram', 'tiktok', 'facebook', ...Providers\PublicPosts::PLATFORMS], true)) {
                 $routes['public_page'] = true;
             }
             $rows[$id] = ['id' => $id, 'media' => explode(' ', $media), 'routes' => $routes];

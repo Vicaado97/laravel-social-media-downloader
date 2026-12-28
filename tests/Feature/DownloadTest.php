@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Jobs\PrepareDownload;
+use App\Media\MediaError;
 use App\Models\Download;
 use App\Models\Resolution;
+use App\Models\ServiceSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -225,11 +227,102 @@ final class DownloadTest extends TestCase
         $this->assertSame('original', $source['provider']);
         $this->assertSame('clean', $source['items'][0]['watermark']);
         $this->assertSame('completed', $this->create($source['id'])['status']);
+        Http::assertNothingSent();
+        $data = ['gql_data' => ['shortcode_media' => ['shortcode' => 'Example1', 'display_url' => 'https://images.cdninstagram.com/photo.png']]];
+        $embed = '<script>init('.json_encode(['contextJSON' => json_encode($data)]).')</script>';
+        Http::fake(['https://www.instagram.com/p/Example1/embed/' => Http::response($embed)]);
         Sanctum::actingAs(User::create(['name' => 'second']));
         $this->postJson('/api/v1/resolve', ['url' => self::POST, 'rights_confirmed' => true, 'watermark' => 'clean_only'])
             ->assertUnprocessable()->assertJsonPath('error.code', 'CLEAN_COPY_UNAVAILABLE');
         $this->artisan('media:original', $args + ['--remove' => true])->assertSuccessful();
         $this->assertDatabaseCount('originals', 0);
-        Http::assertNothingSent();
+        Http::assertSentCount(1);
+    }
+
+    public function test_only_owner_gets_history_and_jpeg_preview_and_expiry_is_enforced(): void
+    {
+        Http::fake([self::DIRECT => fn () => Http::response($this->png())]);
+        $source = $this->resolve();
+        $preview = '/api/v1/previews/'.$source['id'].'/1';
+        $image = $this->get($preview)->assertOk()->assertHeader('Content-Type', 'image/jpeg')->getContent();
+        $this->assertStringStartsWith("\xff\xd8", $image);
+        $this->get($preview)->assertOk();
+        Http::assertSentCount(1);
+        $job = $this->create($source['id']);
+        $this->getJson('/api/v1/history')->assertJsonPath('data.0.id', $job['id'])->assertDontSee('file_url')->assertDontSee('i.redd.it');
+        Sanctum::actingAs(User::create(['name' => 'different']));
+        $this->getJson('/api/v1/history')->assertJsonCount(0, 'data');
+        $this->get($preview)->assertNotFound();
+        $this->postJson('/api/v1/downloads/'.$job['id'].'/retry')->assertNotFound();
+        Sanctum::actingAs($this->client);
+        $this->travel(31)->minutes();
+        $this->get($preview)->assertGone();
+        $this->getJson('/api/v1/history')->assertJsonCount(0, 'data');
+    }
+
+    public function test_private_range_transfers_charge_only_sent_bytes_and_respect_daily_limits(): void
+    {
+        Http::fake([self::DIRECT => Http::response($this->png())]);
+        $job = $this->create($this->resolve()['id']);
+        $settings = ServiceSetting::findOrFail(1);
+        $this->get($job['file_url'], ['Range' => 'bytes=6-15'])->assertStatus(206)
+            ->assertHeader('Content-Range', 'bytes 6-15/'.strlen($this->png()))->assertHeader('Content-Length', '10');
+        $this->assertSame(10, $settings->refresh()->usedToday());
+        $settings->update(['options' => ['bandwidth_mb' => 1], 'bandwidth' => 1048576]);
+        $this->getJson($job['file_url'])->assertTooManyRequests()->assertJsonPath('error.code', 'BANDWIDTH_LIMIT');
+        $settings->update(['day' => now()->subDay()->toDateString()]);
+        $this->get($job['file_url'])->assertOk();
+        $this->assertSame(strlen($this->png()), $settings->refresh()->usedToday());
+    }
+
+    public function test_network_failures_are_retried_but_denials_require_an_explicit_retry(): void
+    {
+        Http::fake([self::DIRECT => Http::sequence()->pushStatus(502)->push('x', 200, ['Content-Length' => '25'])->push($this->png())->pushStatus(403)->push($this->png())]);
+        $source = $this->resolve();
+        $this->assertSame('completed', $this->create($source['id'])['status']);
+        Http::assertSentCount(3);
+        $job = $this->create($source['id']);
+        $this->assertSame('failed', $job['status']);
+        Http::assertSentCount(4);
+        $url = '/api/v1/downloads/'.$job['id'].'/retry';
+        $this->postJson($url)->assertAccepted()->assertJsonPath('data.status', 'completed');
+        $this->postJson($url)->assertConflict();
+        $this->assertDatabaseHas('downloads', ['id' => $job['id'], 'retries' => 1, 'reserved' => 0]);
+        Http::assertSentCount(5);
+    }
+
+    public function test_storage_reservations_bound_parallel_jobs_and_release_after_completion(): void
+    {
+        Queue::fake();
+        ServiceSetting::findOrFail(1)->update(['options' => ['storage_mb' => 1]]);
+        $source = $this->resolve();
+        $one = $this->create($source['id']);
+        $two = $this->create($source['id']);
+        Download::query()->update(['status' => 'processing']);
+        $this->assertSame(1048576, ServiceSetting::reserve(Download::findOrFail($one['id'])));
+        try {
+            ServiceSetting::reserve(Download::findOrFail($two['id']));
+            $this->fail('A second worker should not overbook storage.');
+        } catch (MediaError $e) {
+            $this->assertSame('STORAGE_LIMIT', $e->reason);
+        }
+        Download::whereKey($one['id'])->update(['status' => 'completed', 'reserved' => 0, 'bytes' => 1024]);
+        $this->assertSame(1047552, ServiceSetting::reserve(Download::findOrFail($two['id'])));
+    }
+
+    public function test_retry_cap_and_expired_sources_cannot_restart_work(): void
+    {
+        Http::fake([self::DIRECT => fn () => Http::response('denied', 403)]);
+        $source = $this->resolve();
+        $job = $this->create($source['id'], ['quality' => '720']);
+        $this->assertDatabaseHas('downloads', ['quality' => '720', 'id' => $job['id']]);
+        $url = '/api/v1/downloads/'.$job['id'].'/retry';
+        for ($i = 1; $i <= 3; $i++) {
+            $this->postJson($url)->assertAccepted()->assertJsonPath('data.status', 'failed');
+        }
+        $this->postJson($url)->assertConflict();
+        $this->travel(7)->minutes();
+        $this->postJson($url)->assertGone();
+        Http::assertSentCount(4);
     }
 }

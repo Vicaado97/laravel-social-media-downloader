@@ -2,14 +2,13 @@
 
 namespace App\Http\Controllers;
 
-use App\Media\Activity;
+use App\Media\JobHistory;
 use App\Media\MediaError;
 use App\Media\ProfileFeed;
 use App\Media\VideoQuality;
 use App\Models\Download;
 use App\Models\ProfileExport;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
 final class ProfileController
 {
@@ -48,7 +47,7 @@ final class ProfileController
             if (in_array($state, ['queued', 'processing'], true)) {
                 $pending = true;
             }
-            $files[] = ['part' => $job->part, 'status' => $state, 'processed' => (int) $job->processed, 'total' => count($job->positions),
+            $files[] = ['id' => $job->id, 'part' => $job->part, 'status' => $state, 'transfer' => $job->transfer, 'processed' => (int) $job->processed, 'total' => count($job->positions),
                 'items' => $state === 'completed' ? $job->processed : count($job->positions), 'filename' => $job->filename,
                 'bytes' => $job->bytes, ...$job->links(), 'error' => $job->error];
         }
@@ -63,14 +62,7 @@ final class ProfileController
     public function destroy(Request $request, string $id)
     {
         $export = ProfileExport::where('user_id', $request->user()->id)->findOrFail($id);
-        $export->delete();
-        foreach (Download::where('user_id', $request->user()->id)->where('profile_id', $id)->get() as $job) {
-            if (in_array($job->status, ['queued', 'processing'], true)) {
-                Activity::change($job->id, ['status' => 'cancelled']);
-            }
-            $job->delete();
-            Storage::disk('local')->deleteDirectory($job->directory());
-        }
+        JobHistory::removeProfile($export);
 
         return response()->noContent();
     }

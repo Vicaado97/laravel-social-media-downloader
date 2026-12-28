@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Media\Platforms;
 use App\Media\Resolver;
+use App\Models\ServiceSetting;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -11,8 +12,16 @@ final class MediaController
 {
     public function platforms(Platforms $platforms): JsonResponse
     {
-        return response()->json(['data' => $platforms->listing(),
-            'limits' => ['max_bytes' => config('media.max_bytes'), 'max_items' => config('media.max_items')]])->header('Cache-Control', 'private, no-store');
+        $policy = ServiceSetting::settings();
+        $rows = $platforms->listing();
+        foreach ($rows as &$row) {
+            if ($policy['maintenance'] || in_array($row['id'], $policy['disabled'], true)) {
+                $row['routes'] = array_map(fn () => false, $row['routes']);
+            }
+        }
+
+        return response()->json(['data' => $rows,
+            'limits' => ['max_bytes' => ServiceSetting::maxBytes($policy), 'max_items' => $policy['max_items']]])->header('Cache-Control', 'private, no-store');
     }
 
     public function resolve(Request $request, Resolver $resolver): JsonResponse

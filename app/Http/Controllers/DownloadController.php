@@ -2,8 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Media\Activity;
+use App\Media\JobHistory;
 use App\Media\MediaError;
+use App\Media\RetryDownload;
 use App\Media\StartDownload;
 use App\Media\VideoQuality;
 use App\Models\Download;
@@ -26,9 +27,7 @@ final class DownloadController
             'positions.*' => ['integer', 'distinct', 'min:1'],
             'format' => ['sometimes', 'in:file,files,zip'],
         ]);
-        $quality = $request->is('web/*')
-            ? ($request->validate(['quality' => ['sometimes', 'string', 'in:'.implode(',', VideoQuality::OPTIONS)]])['quality'] ?? 'max')
-            : 'max';
+        $quality = $request->validate(['quality' => ['sometimes', 'string', 'in:'.implode(',', VideoQuality::OPTIONS)]])['quality'] ?? 'max';
         $owner = $request->user()->id;
         $key = $request->header('Idempotency-Key');
         if ($key !== null && ! preg_match('/^[A-Za-z0-9_.:-]{1,128}$/D', $key)) {
@@ -57,6 +56,13 @@ final class DownloadController
         return $this->result($previous);
     }
 
+    public function retry(Request $request, string $id, RetryDownload $retry)
+    {
+        $job = Download::where('user_id', $request->user()->id)->findOrFail($id);
+
+        return $this->result($retry->run($job), 202);
+    }
+
     public function show(Request $request, string $id): JsonResponse
     {
         return $this->result(Download::where('user_id', $request->user()->id)->findOrFail($id));
@@ -69,7 +75,7 @@ final class DownloadController
         }
         $response = response()->json(['data' => [
             'id' => $download->id, 'platform' => $download->platform, 'status' => $download->status, 'format' => $download->format,
-            'processed' => (int) $download->processed, 'total' => count($download->positions), 'filename' => $download->filename,
+            'transfer' => $download->transfer, 'processed' => (int) $download->processed, 'total' => count($download->positions), 'filename' => $download->filename,
             'bytes' => $download->bytes, 'expires_at' => $download->expires_at->toISOString(), ...$download->links(), 'error' => $download->error,
         ]], $status)->header('Cache-Control', 'private, no-store');
         if (in_array($download->status, ['queued', 'processing'], true)) {
@@ -82,11 +88,7 @@ final class DownloadController
     public function destroy(Request $request, string $id): Response
     {
         $download = Download::where('user_id', $request->user()->id)->findOrFail($id);
-        if (in_array($download->status, ['queued', 'processing'], true)) {
-            Activity::change($download->id, ['status' => 'cancelled']);
-        }
-        $download->delete();
-        Storage::disk('local')->deleteDirectory($download->directory());
+        JobHistory::remove($download);
 
         return response()->noContent();
     }
@@ -99,7 +101,7 @@ final class DownloadController
         }
         Access::checkDownload($download, link: true);
         $filename = $download->filename;
-        if ($download->format === 'files') {
+        if (in_array($download->format, ['files', 'album'], true)) {
             $item = $request->query('item');
             abort_unless(is_string($item) && ctype_digit($item), 404);
             // Only serve a published manifest entry. Never turn user input into a path.

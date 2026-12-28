@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Media\Inspector;
 use App\Media\VideoQuality;
 use App\Models\Download;
+use App\Models\ServiceSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -133,5 +135,72 @@ class WebTest extends TestCase
         $this->getJson('/admin/stats')->assertOk();
         $this->travel(2)->hours();
         $this->getJson('/admin/stats')->assertUnauthorized();
+    }
+
+    private function operator(): void
+    {
+        $pass = 'operator-test-password';
+        DB::table('operators')->insert(['email' => self::EMAIL, 'password' => Hash::make($pass)]);
+        $this->post('/admin/login', ['email' => self::EMAIL, 'password' => $pass])->assertRedirect('/admin');
+    }
+
+    public function test_only_admin_can_save_valid_settings_and_the_public_policy_is_enforced(): void
+    {
+        $this->get('/admin/system')->assertRedirect('/admin/login');
+        $this->getJson('/admin/operations')->assertUnauthorized();
+        $this->postJson('/admin/operations/cleanup')->assertUnauthorized();
+        $this->postJson('/admin/system')->assertUnauthorized();
+        $this->operator();
+        $this->get('/admin/system')->assertOk()->assertSee('Live jobs');
+        $form = ['name' => 'Studio', 'accent' => '#125321', 'title' => 'Save photos', 'description' => 'My media library',
+            'notice' => 'Paused briefly', 'max_items' => 4, 'minutes' => 45, 'storage_mb' => 50, 'bandwidth_mb' => 500, 'disabled' => ['reddit']];
+        $this->post('/admin/system', ['accent' => 'red;'] + $form)->assertSessionHasErrors('accent');
+        $this->post('/admin/system', ['disabled' => ['unknown']] + $form)->assertSessionHasErrors('disabled.0');
+        $this->post('/admin/system', $form)->assertRedirect('/admin/system');
+        $this->get('/')->assertSee('Studio — Save photos')->assertSee('My media library')->assertSee('noindex,nofollow')->assertSee('#125321');
+        $this->postJson('/web/resolve', ['url' => self::IMAGE, 'rights_confirmed' => true])->assertForbidden()->assertJsonPath('error.code', 'PLATFORM_DISABLED');
+        $this->post('/admin/system', ['maintenance' => 1] + $form)->assertRedirect('/admin/system');
+        $this->get('/')->assertSee('Paused briefly');
+        $this->postJson('/web/resolve', ['url' => self::IMAGE, 'rights_confirmed' => true])->assertStatus(503)->assertJsonPath('error.code', 'MAINTENANCE');
+        $this->getJson('/admin/operations')->assertOk()->assertJsonPath('platforms.reddit.paused', true)
+            ->assertJsonPath('outgoing_limit', 500 * 1048576)->assertJsonPath('storage_limit', 50 * 1048576);
+        Http::assertNothingSent();
+    }
+
+    public function test_failed_download_report_retry_and_expiry_cleanup_are_scoped_and_redacted(): void
+    {
+        Http::fake([self::IMAGE => Http::sequence()->pushStatus(403)->push(base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='))]);
+        $this->withSession(['browser_client' => 'tester']);
+        $id = $this->postJson('/web/resolve', ['url' => self::IMAGE, 'rights_confirmed' => true])->assertCreated()->json('data.id');
+        $job = $this->postJson('/web/downloads', ['resolution_id' => $id])->assertAccepted()->assertJsonPath('data.status', 'failed')->json('data.id');
+        $this->postJson('/admin/operations/retry/'.$job)->assertUnauthorized();
+        $this->operator();
+        $this->getJson('/admin/operations')->assertOk()->assertJsonPath('platforms.reddit.failed', 1)
+            ->assertJsonPath('jobs.0.retry', $job)->assertJsonPath('issues.0.failure', 'SOURCE_EXPIRED')->assertDontSee('i.redd.it')->assertDontSee('user_id');
+        $this->postJson('/admin/operations/retry/'.$job)->assertAccepted();
+        $this->postJson('/admin/operations/retry/'.$job)->assertConflict();
+        $this->getJson('/admin/operations')->assertJsonPath('platforms.reddit.completed', 1)->assertJsonCount(0, 'jobs');
+        $this->postJson('/admin/operations/cleanup')->assertOk();
+        $this->assertDatabaseHas('downloads', ['status' => 'completed', 'retries' => 1]);
+        Download::whereKey($job)->update(['expires_at' => now()->subSecond()]);
+        $this->postJson('/admin/operations/cleanup')->assertOk();
+        $this->assertDatabaseMissing('downloads', ['id' => $job]);
+    }
+
+    public function test_logo_upload_accepts_small_images_and_revokes_replaced_assets(): void
+    {
+        $this->operator();
+        $form = ['name' => 'Acme', 'accent' => '#1f6aff', 'title' => 'My photos', 'description' => 'Save a public photo',
+            'notice' => 'Back soon', 'max_items' => 4, 'minutes' => 30, 'storage_mb' => 0, 'bandwidth_mb' => 0];
+        $fake = UploadedFile::fake()->createWithContent('unsafe.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+        $this->post('/admin/system', $form + ['logo' => $fake])->assertSessionHasErrors('logo');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+        $file = UploadedFile::fake()->createWithContent('brand.png', $png);
+        $this->post('/admin/system', $form + ['logo' => $file])->assertSessionHasNoErrors();
+        $link = '/brand/'.ServiceSetting::settings()['logo'];
+        $this->get('/')->assertSee($link);
+        $this->get($link)->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->post('/admin/system', $form + ['remove_logo' => 1])->assertSessionHasNoErrors();
+        $this->get($link)->assertNotFound();
     }
 }

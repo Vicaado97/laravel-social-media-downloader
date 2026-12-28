@@ -9,7 +9,9 @@ use App\Media\VideoQuality;
 use App\Models\Download;
 use App\Models\ProfileExport;
 use App\Models\Resolution;
+use App\Models\ServiceSetting;
 use App\Telegram\Access;
+use App\Telegram\Progress;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -53,8 +55,9 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
             $directory = $download->directory();
             $disk->makeDirectory($directory);
             $root = $disk->path($directory).DIRECTORY_SEPARATOR;
-            $budget = config('media.max_bytes');
+            $limit = $budget = ServiceSetting::reserve($download);
             $deadline = time() + 195;
+            Progress::update($download, 'Preparing '.count($download->positions).' selected item(s)…');
             $parts = [];
             $manifest = [];
             foreach ($download->positions as $position) {
@@ -67,7 +70,23 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
                     if ($timeLeft <= 0) {
                         throw new MediaError('TIME_LIMIT', 'Try fewer items or a lower quality.');
                     }
-                    $ext = $files->fetch($source->provider, $items[$position - 1], $path, $budget, min(120, $timeLeft));
+                    $start = microtime(true);
+                    $last = $start;
+                    $progress = function (int $received, int $total) use ($position, $start, &$last) {
+                        $now = microtime(true);
+                        if ($now - $last < 1) {
+                            return;
+                        }
+                        $last = $now;
+                        $rate = (int) round($received / ($now - $start));
+                        $data = ['position' => $position, 'received' => $received, 'total' => $total ?: null, 'bytes_per_second' => $rate,
+                            'seconds_left' => $total > $received && $rate > 0 ? (int) ceil(($total - $received) / $rate) : null];
+                        Download::whereKey($this->id)->where('status', 'processing')->update(['transfer' => json_encode($data)]);
+                        if (! Download::whereKey($this->id)->where('status', 'processing')->exists()) {
+                            throw new MediaError('CANCELLED', 'Download cancelled.');
+                        }
+                    };
+                    $ext = $files->fetch($source->provider, $items[$position - 1], $path, $budget, min(120, $timeLeft), $progress);
                     if ($download->quality !== 'max' && in_array($ext, ['mp4', 'mov', 'mkv', 'webm'], true)) {
                         $ext = app(VideoQuality::class)->limit($path, $download->quality, $budget, $deadline);
                     }
@@ -89,14 +108,17 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
                 $bytes = filesize($path);
                 $budget -= $bytes;
                 $name = sprintf('%s-%03d.%s', $download->platform, $position, $ext);
-                if ($download->format === 'files') {
+                if (in_array($download->format, ['files', 'album'], true)) {
                     if ($download->profile_id) {
                         $name = sprintf('%s-%03d-%03d.%s', $download->platform, $download->part, $position, $ext);
                     }
                     $manifest[] = ['position' => $position, 'filename' => $name, 'bytes' => $bytes];
                 }
                 $parts[$name] = $path;
-                Download::whereKey($this->id)->update(['processed' => count($parts)]);
+                Download::whereKey($this->id)->update(['processed' => count($parts), 'transfer' => null]);
+                if (time() + 4 < $deadline) {
+                    Progress::update($download, ($download->part ? 'Batch '.$download->part.' · ' : '').count($parts).' of '.count($download->positions).' files prepared.');
+                }
             }
             if (! $parts) {
                 throw $lastError ?? MediaError::invalid();
@@ -113,17 +135,21 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
                 }
             }
             $size = $manifest ? array_sum(array_column($manifest, 'bytes')) : filesize($root.$filename);
-            if ($size > config('media.max_bytes')) {
+            if ($size > $limit) {
                 throw MediaError::tooLarge();
             }
 
             // A concurrent DELETE cancels publication even if the transfer just finished.
+            $expires = now()->addMinutes(ServiceSetting::settings()['minutes']);
             $saved = (bool) Download::whereKey($this->id)->where('status', 'processing')->update([
-                'status' => 'completed', 'filename' => $filename, 'bytes' => $size, 'files' => $manifest ? json_encode($manifest, JSON_THROW_ON_ERROR) : null,
+                'status' => 'completed', 'transfer' => null, 'reserved' => 0, 'filename' => $filename, 'bytes' => $size, 'files' => $manifest ? json_encode($manifest, JSON_THROW_ON_ERROR) : null,
                 'error' => isset($lastError) ? json_encode(['code' => 'INCOMPLETE_PART', 'message' => 'Some files in this part were unavailable.']) : null,
-                'expires_at' => now()->addMinutes(config('media.file_minutes')),
+                'expires_at' => $expires,
             ]);
             if ($saved) {
+                if ($download->profile_id) {
+                    ProfileExport::whereKey($download->profile_id)->where('expires_at', '<', $expires)->update(['expires_at' => $expires]);
+                }
                 Activity::change($this->id, ['status' => 'completed', 'bytes' => $size]);
             }
         } catch (Throwable $e) {
@@ -165,7 +191,7 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
             $error = new MediaError('DOWNLOAD_FAILED', 'Could not prepare the download. Try resolving the post again.', 500);
         }
         Activity::change($this->id, ['status' => 'failed', 'failure' => $error->reason]);
-        $job->update(['status' => 'failed', 'error' => $error->details()]);
+        $job->forceFill(['status' => 'failed', 'transfer' => null, 'reserved' => 0,  'error' => $error->details()])->save();
         Storage::disk('local')->deleteDirectory($job->directory());
     }
 }

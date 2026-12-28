@@ -1,5 +1,5 @@
 @extends('layout')
-@section('title','Telegram · Droply Admin')
+@section('title','Telegram · '.\App\Models\ServiceSetting::settings()['name'])
 @section('body','dashboard')
 @push('head')
     <link rel="stylesheet" href="/assets/admin.css">

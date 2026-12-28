@@ -6,6 +6,7 @@ use App\Jobs\ScanProfile;
 use App\Media\Client;
 use App\Media\MediaError;
 use App\Media\Source;
+use App\Telegram\Progress;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 
@@ -22,13 +23,17 @@ class ProfileExport extends Model
     public static function begin(User $client, Source $source, string $selection, string $quality = 'max', string $watermark = 'prefer_clean', ?TelegramMember $member = null, string $format = 'zip'): self
     {
         $channel = Client::channel($client);
+        ServiceSetting::check($source->platform);
         ProfileSetting::allowed($channel);
         $export = self::create([
             'user_id' => $client->id, 'channel' => $channel, 'telegram_member_id' => $member?->id, 'platform' => $source->platform,
             'handle' => $source->objectId, 'quality' => $quality, 'watermark' => $watermark, 'selection' => $selection, 'format' => $format,
-            'expires_at' => now()->addMinutes(30),
+            'expires_at' => now()->addMinutes(max(15, ServiceSetting::settings()['minutes'])),
         ]);
         try {
+            if ($member) {
+                Progress::start($export, $member);
+            }
             ScanProfile::dispatch($export->id);
         } catch (\Throwable) {
             $export->delete();

@@ -37,6 +37,7 @@ $('start-profile').onclick = async () => {
             url:input.value.trim(), selection, format:delivery('profile'), rights_confirmed:true,
             quality:$('quality').value,watermark:$('watermark').value
         });
+        trackJob(result.id);
         if (!active(id)) return;
         profileId = result.id;
         checkProfile(id);
@@ -68,7 +69,7 @@ async function checkProfile(id) {
         list.replaceChildren();
         for (const part of data.parts) {
             if (part.files?.length) {
-                part.files.forEach(file => appendFile(list, file));
+                part.files.forEach(file => appendFile(list, file, part.id));
                 continue;
             }
             const node = document.createElement(part.file_url ? 'a':'p');
@@ -81,8 +82,27 @@ async function checkProfile(id) {
                 node.textContent = 'Part ' + part.part + ' · ' + (part.error?.message || part.status);
             }
             list.append(node);
+            if (part.file_url) controlledSave(node, part, part.id);
+            if (!busy && part.status === 'failed') {
+                const retry = document.createElement('button');
+                retry.textContent = 'Retry part ' + part.part;
+                retry.className = 'toggle-post';
+                retry.onclick = async () => {
+                    retry.disabled = true;
+                    try {
+                        await api('downloads/'+part.id+'/retry','POST',{});
+                        trackJob(data.id);
+                        if (active(id)) checkProfile(id);
+                    } catch (error) {
+                        if (active(id)) node.textContent = error.message;
+                        retry.disabled = false;
+                    }
+                };
+                list.append(retry);
+            }
         }
         list.scrollTop = scroll;
+        if (busy) showTransfer(data.parts.find(part => part.transfer)?.transfer);
         $('cancel-profile').hidden = !busy;
         $('refresh-profile').hidden = busy || !parts.length;
         if (busy) timer = setTimeout(() => checkProfile(id),3000);

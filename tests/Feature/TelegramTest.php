@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\PrepareDownload;
+use App\Media\MediaFiles;
 use App\Models\Download;
 use App\Models\TelegramSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -39,12 +41,12 @@ class TelegramTest extends TestCase
         ]);
     }
 
-    private function mockServices(): void
+    private function mockServices(bool $rejectAlbum = false): void
     {
         $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
         $base = 'http://127.0.0.1:9000/';
         Http::fake([
-            self::API.'*' => fn () => Http::response(['ok' => true]),
+            self::API.'*' => fn ($request) => Http::response(['ok' => ! $rejectAlbum || $request->url() !== self::API.'sendMediaGroup', 'result' => ['message_id' => 731]]),
             self::DIRECT => Http::response($png),
             $base => Http::response(['status' => 'picker', 'picker' => [
                 ['type' => 'photo', 'url' => $base.'tunnel?id=aaa'],
@@ -167,7 +169,7 @@ class TelegramTest extends TestCase
         $this->mockServices();
         $this->confirm($this->offer()['reply_markup']['inline_keyboard'][0][0]['callback_data']);
         $buttons = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'];
-        $this->confirm($buttons[1][0]['callback_data'], 12);
+        $this->confirm(end($buttons)[0]['callback_data'], 12);
         $this->confirm($buttons[0][0]['callback_data'], 13);
         $this->assertDatabaseCount('downloads', 0);
         $this->assertDatabaseHas('telegram_members', ['requests' => 1, 'delivered' => 0]);
@@ -210,7 +212,7 @@ class TelegramTest extends TestCase
         $offer = $this->offer(self::DIRECT);
         $this->confirm($offer['reply_markup']['inline_keyboard'][0][0]['callback_data']);
         Http::assertNotSent(fn ($request) => $request->url() === self::API.'sendDocument');
-        $url = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][0][0]['url'];
+        $url = Http::recorded(fn ($r) => $r->url() === self::API.'sendMessage')->last()[0]['reply_markup']['inline_keyboard'][0][0]['url'];
         $this->assertStringStartsWith('https://droply.example/api/v1/downloads/', $url);
         $path = substr($url, strlen('https://droply.example'));
         $this->get($path)->assertDownload(Download::first()->filename);
@@ -262,5 +264,57 @@ class TelegramTest extends TestCase
             ->expectsOutput('Public bot username matches OK')
             ->expectsOutput('Webhook registered at this HTTPS endpoint FAILED')->assertFailed();
         Http::assertSentCount(2);
+    }
+
+    public function test_preview_album_progress_history_and_cancel_are_scoped_to_the_chat(): void
+    {
+        $this->mockServices();
+        $keys = $this->offer()['reply_markup']['inline_keyboard'];
+        $this->confirm($keys[count($keys) - 2][0]['callback_data']);
+        Http::assertSent(fn ($r) => $r->url() === self::API.'sendPhoto' && $r->hasFile('photo', null, 'preview.jpg'));
+        $this->assertDatabaseCount('downloads', 0);
+        $this->confirm(Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][0][0]['callback_data'], 12);
+        $album = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][1][0]['callback_data'];
+        $this->assertStringEndsWith(':album', $album);
+        $this->confirm($album, 13);
+        $this->assertDatabaseHas('downloads', ['format' => 'album', 'status' => 'completed']);
+        Http::assertSent(fn ($r) => $r->url() === self::API.'sendMediaGroup' &&
+            $r->hasFile('media0', null, 'instagram-001.png') && $r->hasFile('media1', null, 'instagram-002.png') && json_decode(collect($r->data())->firstWhere('name', 'media')['contents'], true)[1]['media'] === 'attach://media1');
+        Http::assertSent(fn ($r) => $r->url() === self::API.'editMessageText' && $r['message_id'] === 731 &&
+            str_contains($r['text'], 'Delivered') && $r['reply_markup']['inline_keyboard'] === []);
+        $this->assertDatabaseHas('telegram_members', ['requests' => 1, 'delivered' => 2]);
+        $this->postJson(self::HOOK, ['update_id' => 14] + $this->link('/history'), [self::HEADER => self::SECRET])->assertNoContent();
+        $history = Http::recorded()->last()[0];
+        $this->assertStringContainsString('album · completed', $history['text']);
+        $remove = $history['reply_markup']['inline_keyboard'][0][0]['callback_data'];
+        $this->confirm($remove, 15, 67);
+        $this->assertDatabaseCount('downloads', 1);
+        $this->confirm($remove, 16);
+        $this->assertDatabaseCount('downloads', 0);
+    }
+
+    public function test_active_job_cancellation_stops_work_even_with_a_busy_queue(): void
+    {
+        $this->mockServices();
+        Queue::fake([PrepareDownload::class]);
+        $this->confirm($this->offer(self::DIRECT)['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $job = Download::firstOrFail();
+        $this->assertSame('queued', $job->status);
+        $this->confirm('stop:d:'.$job->id, 12);
+        $this->assertDatabaseMissing('downloads', ['id' => $job->id]);
+        (new PrepareDownload($job->id))->handle(app(MediaFiles::class));
+        Http::assertNotSent(fn ($r) => $r->url() === self::DIRECT);
+        $this->assertDatabaseHas('media_activity', ['id' => $job->id, 'status' => 'cancelled']);
+    }
+
+    public function test_rejected_album_falls_back_to_attached_documents(): void
+    {
+        $this->mockServices(rejectAlbum: true);
+        $this->confirm($this->offer()['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $this->confirm(Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][1][0]['callback_data'], 12);
+        $this->assertCount(1, Http::recorded(fn ($r) => $r->url() === self::API.'sendMediaGroup'));
+        $this->assertCount(2, Http::recorded(fn ($r) => $r->url() === self::API.'sendDocument'));
+        $this->assertDatabaseHas('telegram_members', ['requests' => 1, 'delivered' => 2]);
+        $this->assertDatabaseHas('media_activity',['delivery' => 'uploaded']);
     }
 }

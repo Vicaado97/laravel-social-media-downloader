@@ -319,4 +319,30 @@ final class ProfileTest extends TestCase
         $this->assertStringContainsString('disabled', Http::recorded()->last()[0]['text']);
         $this->assertSame(1, Download::count());
     }
+
+    public function test_browse_pages_are_private_and_allow_saving_an_individual_post(): void
+    {
+        $this->enable(['daily_budget' => 1]);
+        config(['media.max_items' => 2]);
+        Http::fake([self::IG => Http::response($this->instagram([$this->photo('101'), $this->photo('102'), $this->photo('103')])),
+            self::PHOTO => Http::response($this->png)]);
+        $url = '/web/profiles/browse';
+        $first = $this->postJson($url, self::FORM)->assertOk()->assertJsonCount(2, 'data.items')
+            ->assertJsonPath('data.items.1.post', 2)->assertDontSee('cdninstagram')->json('data');
+        $this->assertNotNull($first['next']);
+        $body = self::FORM + ['next' => $first['next']];
+        $this->withSession(['browser_client' => 'somebody-else'])->postJson($url, $body)->assertGone();
+        $this->withSession(['browser_client' => 'test-visitor'])->postJson($url, $body)->assertOk()
+            ->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.post', 3)->assertJsonPath('data.next', null);
+        $this->postJson('/web/downloads', ['resolution_id' => $first['id'], 'positions' => [2], 'format' => 'file'])
+            ->assertAccepted()->assertJsonPath('data.status', 'completed')->assertJsonPath('data.total', 1);
+        $this->assertSame([2], Download::firstOrFail()->positions);
+    }
+
+    public function test_browsing_requires_permission_and_an_enabled_channel(): void
+    {
+        $this->postJson('/web/profiles/browse', ['rights_confirmed' => false] + self::FORM)->assertUnprocessable();
+        $this->postJson('/web/profiles/browse', self::FORM)->assertForbidden();
+        Http::assertNothingSent();
+    }
 }

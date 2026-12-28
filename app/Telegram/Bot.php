@@ -147,14 +147,56 @@ final class Bot
         ];
     }
 
-    private function call(string $method, array $payload, ?string $file = null): ?array
+    public function beginProgress(string $chat, string $text, string $callback): ?int
+    {
+        $reply = $this->call('sendMessage', ['chat_id' => $chat, 'text' => $text, 'reply_markup' => ['inline_keyboard' => [[['text' => 'Cancel download', 'callback_data' => $callback]]]]]);
+
+        return $reply['result']['message_id'] ?? null;
+    }
+
+    public function thumbnail(string $chat, string $jpeg): bool
+    {
+        return $this->call('sendPhoto', ['chat_id' => $chat, 'caption' => 'Preview of the first item'], attachments: ['photo' => [$jpeg, 'preview.jpg']]) !== null;
+    }
+
+    public function album(string $chat, string $directory, array $files): bool
+    {
+        $attachments = [];
+        $media = [];
+        $handles = [];
+        try {
+            foreach ($files as $i => $entry) {
+                $name = 'media'.$i;
+                $handle = fopen($directory.'/'.$entry['filename'], 'rb');
+                if (! $handle) {
+                    return false;
+                }
+                $handles[] = $handle;
+                $attachments[$name] = [$handle, $entry['filename']];
+                $media[] = ['type' => str_ends_with($entry['filename'], '.mp4') ? 'video' : 'photo', 'media' => 'attach://'.$name];
+            }
+
+            return $this->call('sendMediaGroup', ['chat_id' => $chat, 'media' => json_encode($media)], attachments: $attachments) !== null;
+        } finally {
+            foreach ($handles as $handle) {
+                if (is_resource($handle)) {
+                    fclose($handle);
+                }
+            }
+        }
+    }
+
+    private function call(string $method, array $payload, ?string $file = null, array $attachments = []): ?array
     {
         if (! $this->configured()) {
             return null;
         }
         $handle = null;
         try {
-            $http = Http::connectTimeout(4)->timeout($file ? 120 : 8)->withoutRedirecting();
+            $http = Http::connectTimeout(4)->timeout(($file || $attachments) ? ($method === 'sendPhoto' ? 12 : 120) : ($method === 'editMessageText' ? 3 : 8))->withoutRedirecting();
+            foreach ($attachments as $field => [$contents,$filename]) {
+                $http->attach($field, $contents, $filename);
+            }
             if ($file) {
                 $handle = fopen($file, 'rb');
                 if (! $handle) {

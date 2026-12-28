@@ -13,7 +13,7 @@ class Download extends Model
     protected $fillable = ['profile_id', 'part', 'telegram_member_id', 'quality', 'user_id', 'resolution_id', 'platform', 'format', 'positions',
         'status', 'processed', 'idempotency_key', 'expires_at', 'filename', 'files', 'bytes', 'error'];
 
-    protected $casts = ['positions' => 'array', 'files' => 'array', 'error' => 'array', 'expires_at' => 'datetime'];
+    protected $casts = ['positions' => 'array', 'files' => 'array', 'error' => 'array', 'expires_at' => 'datetime', 'transfer' => 'array'];
 
     public function signedUrl(?int $position = null): string
     {
@@ -30,7 +30,7 @@ class Download extends Model
         if ($this->status !== 'completed' || $this->expires_at->isPast()) {
             return ['file_url' => null, 'files' => []];
         }
-        if ($this->format === 'files') {
+        if (in_array($this->format, ['files', 'album'], true)) {
             return ['file_url' => null, 'files' => array_map(fn ($file) => $file + [
                 'file_url' => $this->signedUrl($file['position']),
             ], $this->files ?? [])];

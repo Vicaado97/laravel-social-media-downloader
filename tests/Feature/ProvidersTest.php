@@ -142,8 +142,8 @@ final class ProvidersTest extends TestCase
         $this->resolve(self::IG)->assertCreated()->assertJsonPath('data.items.0.type', 'video');
         $this->resolve(str_replace('/video/', '/photo/', self::TT))->assertCreated()->assertJsonCount(2, 'data.items')
             ->assertJsonPath('data.items.0.type', 'image')->assertDontSee('tiktokcdn');
-        $this->resolve(self::IG, 'clean_only')->assertUnprocessable();
-        Http::assertSentCount(2);
+        $this->resolve(self::IG, 'clean_only')->assertUnprocessable()->assertJsonPath('error.code', 'CLEAN_COPY_UNAVAILABLE');
+        Http::assertSentCount(3);
         Http::assertNotSent(fn ($r) => $r->hasHeader('x-api-key') || $r->hasHeader('Authorization'));
     }
 
@@ -175,5 +175,64 @@ final class ProvidersTest extends TestCase
         $this->resolve($url)->assertUnprocessable();
         $this->resolve($url)->assertUnprocessable();
         $this->resolve($url)->assertCreated()->assertJsonPath('data.items.0.type', 'video');
+    }
+
+    public function test_public_post_readers_resolve_without_a_sidecar_and_keep_cdn_links_private(): void
+    {
+        $this->client();
+        config(['media.cobalt_url' => '']);
+        $vk = 'https://vk.com/video-15_222';
+        $ng = 'https://www.newgrounds.com/portal/view/123456';
+        $snap = 'https://www.snapchat.com/spotlight/abcdef';
+        $player = ['flashvars' => ['metadata' => json_encode(['movie' => ['id' => 123],
+            'videos' => [['name' => 'hd', 'url' => 'https://test.okcdn.ru/video.mp4']]])]];
+        $page = fn ($url, $media) => '<meta property="og:url" content="'.$url.'"><video src="'.$media.'"></video>';
+        $post = ['id' => 'demo', 'over_18' => false, 'subreddit_type' => 'public', 'gallery_data' => ['items' => [['media_id' => 'img']]],
+            'media_metadata' => ['img' => ['status' => 'valid', 's' => ['u' => 'https://preview.redd.it/test.jpg']]]];
+        Http::fake([
+            'https://www.reddit.com/comments/demo.json?raw_json=1' => Http::response([['data' => ['children' => [['data' => $post]]]]]),
+            $vk => Http::response($page($vk, 'https://v.vkuser.net/video.mp4')),
+            $ng => Http::response($page($ng, 'https://uploads.ngfiles.com/video.webm')),
+            $snap => Http::response('<meta property="og:video" content="https://media.sc-cdn.net/clip.mp4">'),
+            'https://ok.ru/videoembed/123' => Http::response('<div data-movie-id="123" data-options="'.htmlspecialchars(json_encode($player)).'"></div>'),
+            'https://api.bilibili.com/x/web-interface/view?bvid=BV1234567890' => Http::response(['code' => 0, 'data' => ['bvid' => 'BV1234567890', 'cid' => 2, 'rights' => ['download' => 1]]]),
+            'https://api.bilibili.com/x/player/playurl*' => Http::response(['code' => 0, 'data' => ['durl' => [['url' => 'https://media.bilivideo.com/sample.mp4']]]]),
+        ]);
+        foreach ([$vk, $ng, $snap, 'https://ok.ru/video/123', 'https://www.bilibili.com/video/BV1234567890', 'https://www.reddit.com/gallery/demo'] as $link) {
+            $this->resolve($link)->assertCreated()->assertJsonPath('data.provider', 'public_page')
+                ->assertJsonPath('data.items.0.type', str_contains($link, 'reddit') ? 'image' : 'video')->assertDontSee('https://');
+        }
+    }
+
+    public function test_private_snapshots_foreign_cdns_and_paid_streams_are_rejected(): void
+    {
+        $this->client();
+        config(['media.cobalt_url' => '']);
+        $snap = 'https://www.snapchat.com/spotlight/abc';
+        $data = ['props' => ['pageProps' => ['spotlight' => ['snap' => ['isPrivate' => true]]]]];
+        Http::fake([
+            $snap => Http::response('<meta property="og:video" content="https://media.sc-cdn.net/clip.mp4"><script id="__NEXT_DATA__">'.json_encode($data).'</script>'),
+            'https://www.newgrounds.com/portal/view/123' => Http::response('<link rel="canonical" href="https://www.newgrounds.com/portal/view/123"><video src="https://uploads.ngfiles.com.invalid/video.mp4"></video>'),
+            'https://api.bilibili.com/x/web-interface/*' => Http::response(['code' => 0, 'data' => ['bvid' => 'BV1234567890', 'cid' => 2, 'rights' => ['download' => 1, 'pay' => 1]]]),
+        ]);
+        $this->resolve($snap)->assertUnprocessable();
+        $this->resolve('https://www.newgrounds.com/portal/view/123')->assertStatus(502);
+        $this->resolve('https://www.bilibili.com/video/BV1234567890')->assertUnprocessable();
+        Http::assertSentCount(3);
+    }
+
+    public function test_strict_mode_uses_explicitly_clean_variants_and_rejects_ambiguous_metadata(): void
+    {
+        $this->client();
+        config(['media.cobalt_url' => '']);
+        $variant = ['hasWatermark' => false, 'PlayAddr' => ['UrlList' => ['https://a.tiktokcdn.com/clean.mp4']]];
+        $video = ['hasWatermark' => true, 'playAddr' => 'https://a.tiktokcdn.com/marked.mp4', 'bitrateInfo' => [$variant]];
+        $ig = ['shortcode' => 'Example123', 'is_video' => true, 'is_watermarked' => false, 'video_url' => 'https://media.cdninstagram.com/test.mp4'];
+        $embed = fn ($post) => '<script>init('.json_encode(['contextJSON' => json_encode(['gql_data' => ['shortcode_media' => $post]])]).')</script>';
+        Http::fakeSequence()->push($this->tiktok(['video' => $video]))->push($embed($ig))->push($embed($ig + ['hasWatermark' => true]));
+        $this->resolve(self::TT, 'clean_only')->assertCreated()->assertJsonPath('data.items.0.watermark', 'clean');
+        $this->assertSame('https://a.tiktokcdn.com/clean.mp4', Resolution::first()->items[0]['url']);
+        $this->resolve(self::IG, 'clean_only')->assertCreated()->assertJsonPath('data.items.0.watermark', 'clean');
+        $this->resolve(self::IG, 'clean_only')->assertUnprocessable();
     }
 }

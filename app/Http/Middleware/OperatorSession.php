@@ -22,7 +22,7 @@ final class OperatorSession
             || $session->get('operator_until', 0) < now()->timestamp) {
             $session->forget(['operator_id', 'operator_stamp', 'operator_until']);
 
-            return $request->routeIs('admin.overview', 'admin.telegram', 'admin.profiles') ? redirect()->route('admin.login') : response('', 401);
+            return $request->routeIs('admin.overview', 'admin.telegram', 'admin.profiles', 'admin.system') ? redirect()->route('admin.login') : response('', 401);
         }
         $request->attributes->set('operator', $operator);
         $response = $next($request);

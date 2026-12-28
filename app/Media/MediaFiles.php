@@ -12,7 +12,7 @@ final class MediaFiles
     public function __construct(private ProviderHttp $http, private Cobalt $cobalt, private NativeMedia $native,
         private SocialMedia $social, private Inspector $inspector) {}
 
-    public function fetch(string $provider, array $item, string $path, int $budget, int $seconds): string
+    public function fetch(string $provider, array $item, string $path, int $budget, int $seconds, ?callable $progress = null): string
     {
         if ($provider === 'original') {
             $file = Storage::disk('local')->path($item['path']);
@@ -31,7 +31,7 @@ final class MediaFiles
                 'public_page' => $this->social->validate($item['url'], $item['platform']),
                 default => $this->native->validate($provider, $item['url']),
             };
-            $this->http->save($url, $path, $budget, $seconds);
+            $this->http->save($url, $path, $budget, $seconds, $progress);
         }
 
         return $this->inspector->inspect($path, $item['type'])['extension'];
