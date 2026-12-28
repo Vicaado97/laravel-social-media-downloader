@@ -37,6 +37,7 @@ final class ProfileController
         }
         $parts = Download::where('profile_id', $id)->where('user_id', $request->user()->id)->orderBy('part')->get();
         $ready = 0;
+        $missingFiles = 0;
         $pending = $export->status === 'scanning';
         $files = [];
         foreach ($parts as $job) {
@@ -45,18 +46,19 @@ final class ProfileController
             if ($state === 'completed') {
                 $url = URL::temporarySignedRoute('media.file', min(now()->addMinutes(5), $job->expires_at), ['id' => $job->id], absolute: false);
                 $ready++;
+                $missingFiles += max(0, count($job->positions) - $job->processed);
             }
             if (in_array($state, ['queued', 'processing'], true)) {
                 $pending = true;
             }
-            $files[] = ['part' => $job->part, 'status' => $state, 'items' => count($job->positions), 'filename' => $job->filename,
+            $files[] = ['part' => $job->part, 'status' => $state, 'items' => $state === 'completed' ? $job->processed : count($job->positions), 'filename' => $job->filename,
                 'bytes' => $job->bytes, 'file_url' => $url, 'error' => $job->error];
         }
-        $partial = $export->note || $export->skipped || $ready < $parts->count();
+        $partial = $missingFiles || $export->note || $export->skipped || $ready < $parts->count();
         $status = $pending ? 'processing' : (! $ready ? 'failed' : ($partial ? 'partial' : 'completed'));
 
         return response()->json(['data' => ['id' => $id, 'status' => $status, 'platform' => $export->platform, 'pages' => $export->pages,
-            'skipped_posts' => $export->skipped, 'note' => $export->note, 'parts' => $files, 'expires_at' => $export->expires_at->toISOString()]])
+            'skipped_posts' => $export->skipped, 'skipped_files' => $missingFiles, 'note' => $export->note, 'parts' => $files, 'expires_at' => $export->expires_at->toISOString()]])
             ->header('Cache-Control', 'private, no-store')->header('Retry-After', '3');
     }
 

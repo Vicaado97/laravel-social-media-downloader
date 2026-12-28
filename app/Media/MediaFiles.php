@@ -4,13 +4,13 @@ namespace App\Media;
 
 use App\Media\Providers\Cobalt;
 use App\Media\Providers\NativeMedia;
-use App\Media\Providers\ScrapeCreators;
+use App\Media\Providers\SocialMedia;
 use Illuminate\Support\Facades\Storage;
 
 final class MediaFiles
 {
     public function __construct(private ProviderHttp $http, private Cobalt $cobalt, private NativeMedia $native,
-        private ScrapeCreators $external, private Inspector $inspector) {}
+        private SocialMedia $social, private Inspector $inspector) {}
 
     public function fetch(string $provider, array $item, string $path, int $budget, int $seconds): string
     {
@@ -28,7 +28,7 @@ final class MediaFiles
         } else {
             $url = match ($provider) {
                 'cobalt' => $this->cobalt->tunnel($item['url']),
-                'scrapecreators' => $this->external->validate($item['url'], $item['platform']),
+                'public_page' => $this->social->validate($item['url'], $item['platform']),
                 default => $this->native->validate($provider, $item['url']),
             };
             $this->http->save($url, $path, $budget, $seconds);

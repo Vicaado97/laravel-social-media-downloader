@@ -15,8 +15,8 @@ paths:
   /profiles:
     post:
       operationId: createProfileExport
-      summary: Queue a metered public Instagram or TikTok profile export
-      description: Requires the API switch and shared page budget in Admin. Only request posts you have permission to save.
+      summary: Queue a self-hosted public Instagram or TikTok profile export
+      description: Requires the API switch and shared page limit in Admin. Only request posts you have permission to save.
       requestBody:
         required: true
         content:
@@ -115,7 +115,7 @@ paths:
                 data:
                   - id: instagram
                     media: [video, image, gallery]
-                    routes: { cobalt: true, scrapecreators: false }
+                    routes: { cobalt: true, public_page: true }
                 limits: { max_bytes: 268435456, max_items: 35 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -326,6 +326,7 @@ components:
             status: { type: string, enum: [processing, completed, partial, failed] }
             pages: { type: integer, minimum: 0 }
             skipped_posts: { type: integer, minimum: 0 }
+            skipped_files: { type: integer, minimum: 0, description: Unavailable files in otherwise successful ZIP parts }
             note: { type: [string, 'null'] }
             expires_at: { type: string, format: date-time }
             parts:
@@ -373,7 +374,7 @@ components:
           properties:
             id: { type: string, format: uuid }
             platform: { type: string }
-            provider: { type: string, enum: [cobalt, direct, mastodon, graph_photo, scrapecreators, original] }
+            provider: { type: string, enum: [cobalt, direct, mastodon, public_page, original] }
             expires_at: { type: string, format: date-time }
             items:
               type: array

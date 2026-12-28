@@ -10,15 +10,14 @@ use App\Http\Middleware\BrowserClient;
 use App\Http\Middleware\OperatorSession;
 use App\Media\Platforms;
 use App\Models\ProfileSetting;
-use App\Models\User;
 use App\Telegram\Bot;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function (Platforms $platforms, Bot $bot) {
-    $sources = $platforms->listing(new User(['name' => 'web:guest']));
+    $sources = $platforms->listing();
 
     return response()->view('home', [
-        'profilesEnabled' => ProfileSetting::where('web', true)->whereNotNull('provider_key')->exists(),
+        'profilesEnabled' => ProfileSetting::where('web', true)->exists(),
         'sources' => $sources, 'botUrl' => $bot->publicLink(),
     ])->header('Cache-Control', 'private, no-store');
 })->name('home');

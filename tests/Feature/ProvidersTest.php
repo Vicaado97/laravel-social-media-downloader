@@ -25,15 +25,12 @@ final class ProvidersTest extends TestCase
     {
         parent::setUp();
         Http::preventStrayRequests();
-        config(['media.cobalt_url' => rtrim(self::BASE, '/'), 'media.sc_key' => null, 'media.facebook_token' => null, 'media.youtube' => false]);
+        config(['media.cobalt_url' => rtrim(self::BASE, '/'), 'media.youtube' => false]);
     }
 
-    private function client(bool $external = false): void
+    private function client(): void
     {
         Sanctum::actingAs(User::create(['name' => 'api']));
-        if ($external) {
-            config(['media.sc_key' => 'fixture', 'media.sc_client' => 'api', 'media.sc_platforms' => ['tiktok', 'instagram', 'facebook']]);
-        }
     }
 
     private function resolve(string $url, string $mode = 'prefer_clean')
@@ -82,66 +79,89 @@ final class ProvidersTest extends TestCase
             ->push(['status' => 'redirect', 'url' => 'https://untrusted.test/file.png'])
             ->push(['status' => 'tunnel', 'url' => self::BASE.'tunnel?id=1&exp=10000', 'filename' => 'old.mp4'])
             ->push(['status' => 'error', 'error' => ['code' => 'error.api.fetch.fail']], 400)
+            ->push($this->tiktok(['video' => ['playAddr' => 'https://v1.tiktokcdn.com/v.mp4']]))
             ->push([], 429);
         $this->resolve(self::TT)->assertStatus(502);
         $this->resolve(self::IG)->assertUnprocessable()->assertJsonPath('error.code', 'VIDEO_UNAVAILABLE');
         $this->resolve(self::FB)->assertStatus(502);
         $this->resolve(self::FB)->assertStatus(410);
-        $this->resolve(self::TT)->assertUnprocessable()->assertJsonPath('error.code', 'POST_UNAVAILABLE');
+        $this->resolve(self::TT)->assertCreated()->assertJsonPath('data.provider', 'public_page');
         $this->resolve(self::TT)->assertStatus(503)->assertJsonPath('error.code', 'PROVIDER_BUSY');
-        $this->assertDatabaseCount('resolutions', 0);
+        $this->assertDatabaseCount('resolutions', 1);
     }
 
-    public function test_facebook_graph_honors_client_and_uses_largest_photo(): void
+    private function tiktok(array $post): string
+    {
+        $post += ['id' => '1234567890123456789', 'author' => ['uniqueId' => 'demo']];
+
+        return '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'.json_encode(['__DEFAULT_SCOPE__' => [
+            'webapp.video-detail' => ['statusCode' => 0, 'itemInfo' => ['itemStruct' => $post]]]]).'</script>';
+    }
+
+    public function test_facebook_photos_require_a_matching_canonical_id_and_trusted_image(): void
     {
         $this->client();
         $url = 'https://facebook.com/photo.php?fbid=999&set=a.10';
-        config(['media.facebook_token' => 'fixture', 'media.facebook_version' => 'v99.0', 'media.facebook_client' => 'other']);
-        $this->resolve($url)->assertStatus(503);
-        Http::assertNothingSent();
-        config(['media.facebook_client' => 'api']);
-        Http::fake(['https://graph.facebook.com/*' => Http::response(['images' => [
-            ['width' => 40, 'height' => 40, 'source' => 'https://scontent.xx.fbcdn.net/s.jpg'],
-            ['width' => 400, 'height' => 600, 'source' => 'https://scontent.xx.fbcdn.net/l.jpg'],
-        ]])]);
-        $this->resolve($url)->assertCreated()->assertJsonPath('data.provider', 'graph_photo');
-        $this->assertSame('https://scontent.xx.fbcdn.net/l.jpg', Resolution::first()->items[0]['url']);
-        Http::assertSent(fn ($r) => $r->url() === 'https://graph.facebook.com/v99.0/999?fields=images' && $r->hasHeader('Authorization', 'Bearer fixture'));
+        $html = '<meta property="og:url" content="https://www.facebook.com/photo/?fbid=999"><meta property="og:image" content="https://scontent.xx.fbcdn.net/full.jpg">';
+        Http::fakeSequence()->push(str_replace('999', '9991', $html))->push(str_replace('fbcdn.net', 'other.example', $html))->push($html);
+        $this->resolve($url)->assertUnprocessable();
+        $this->resolve($url)->assertStatus(502);
+        $this->resolve($url)->assertCreated()->assertJsonPath('data.provider', 'public_page');
+        $this->assertSame('https://scontent.xx.fbcdn.net/full.jpg', Resolution::first()->items[0]['url']);
+        Http::assertSent(fn ($r) => $r->url() === 'https://www.facebook.com/photo/?fbid=999' && ! $r->hasHeader('Authorization'));
     }
 
     public function test_tiktok_only_uses_explicit_clean_metadata_in_strict_mode(): void
     {
-        $this->client(true);
-        $post = fn ($video) => ['success' => true, 'aweme_detail' => ['video' => $video]];
-        $video = ['has_watermark' => true, 'play_addr' => ['url_list' => ['https://v.tiktokcdn-us.com/marked.mp4']]];
-        $explicit = $video + ['download_no_watermark_addr' => ['url_list' => ['https://v.tiktokcdn-eu.com/clean.mp4']]];
-        Http::fakeSequence()->push($post($explicit))->push($post($video))->push($post(['has_watermark' => false] + $video))
-            ->push($post($video))->push(['success' => true, 'aweme_detail' => ['aweme_control' => ['can_download' => false], 'video' => $explicit]]);
+        $this->client();
+        config(['media.cobalt_url' => '']);
+        $video = ['playAddr' => 'https://v1.tiktokcdn-us.com/video.mp4'];
+        $clean = $this->tiktok(['video' => ['hasWatermark' => false] + $video]);
+        $marked = $this->tiktok(['video' => ['hasWatermark' => true] + $video]);
+        Http::fakeSequence()->push($clean)->push($marked)->push($this->tiktok(['video' => $video]))->push($marked)
+            ->push($this->tiktok(['item_control' => ['can_download' => false], 'video' => $video]));
         $this->resolve(self::TT, 'clean_only')->assertCreated()->assertJsonPath('data.items.0.watermark', 'clean');
-        $this->assertSame('https://v.tiktokcdn-eu.com/clean.mp4', Resolution::first()->items[0]['url']);
         $this->resolve(self::TT, 'clean_only')->assertUnprocessable()->assertJsonPath('error.code', 'CLEAN_COPY_UNAVAILABLE');
-        $this->resolve(self::TT, 'clean_only')->assertCreated()->assertJsonPath('data.items.0.watermark', 'clean');
+        $this->resolve(self::TT, 'clean_only')->assertUnprocessable();
         $this->resolve(self::TT, 'source')->assertCreated()->assertJsonPath('data.items.0.watermark', 'present');
         $this->resolve(self::TT)->assertForbidden();
-        Http::assertSent(fn ($r) => $r->hasHeader('x-api-key', 'fixture') && str_starts_with($r->url(), 'https://api.scrapecreators.com/v2/tiktok/video?'));
+        Http::assertSentCount(5);
     }
 
-    public function test_provider_selection_and_instagram_and_facebook_shapes(): void
+    public function test_no_remote_resolver_is_allowed_and_public_page_fallback_has_no_key(): void
     {
-        $this->client(true);
-        Http::fakeSequence()
-            ->push(['success' => true, 'data' => ['xdt_shortcode_media' => ['is_video' => true, 'video_url' => 'https://scontent.cdninstagram.com/test.mp4']]])
-            ->push(['success' => true, 'video' => ['hd_url' => 'https://video.xx.fbcdn.net/video.mp4']])
-            ->push(['success' => true, 'video' => ['hd_url' => 'https://outside.invalid/video.mp4']])
-            ->push(['success' => true, 'aweme_detail' => ['image_post_info' => ['images' => [
-                ['display_image' => ['url_list' => ['https://p1.tiktokcdn.com/image.jpg']]],
-            ]]]]);
+        $this->client();
+        config(['media.cobalt_url' => 'https://service.invalid']);
+        $this->resolve(self::FB)->assertStatus(503);
+        Http::assertNothingSent();
+        $data = ['gql_data' => ['shortcode_media' => ['shortcode' => 'Example123', 'is_video' => true, 'video_url' => 'https://scontent.cdninstagram.com/test.mp4']]];
+        $embed = '<script>init('.json_encode(['contextJSON' => json_encode($data)]).')</script>';
+        $image = ['imageURL' => ['urlList' => ['https://p1.tiktokcdn.com/image.jpg']]];
+        Http::fake(['https://www.instagram.com/p/Example123/embed/' => Http::response($embed),
+            self::TT => Http::response($this->tiktok(['imagePost' => ['images' => [$image, $image]]]))]);
         $this->resolve(self::IG)->assertCreated()->assertJsonPath('data.items.0.type', 'video');
-        $this->resolve(self::FB)->assertCreated()->assertJsonPath('data.provider', 'scrapecreators');
-        $this->resolve(self::FB)->assertStatus(502);
-        $this->resolve(self::TT)->assertCreated()->assertJsonPath('data.items.0.type', 'image');
+        $this->resolve(str_replace('/video/', '/photo/', self::TT))->assertCreated()->assertJsonCount(2, 'data.items')
+            ->assertJsonPath('data.items.0.type', 'image')->assertDontSee('tiktokcdn');
         $this->resolve(self::IG, 'clean_only')->assertUnprocessable();
-        Http::assertSentCount(4);
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn ($r) => $r->hasHeader('x-api-key') || $r->hasHeader('Authorization'));
+    }
+
+    public function test_private_content_mismatches_and_video_covers_are_rejected(): void
+    {
+        $this->client();
+        config(['media.cobalt_url' => '']);
+        $post = ['shortcode' => 'Example123', 'is_video' => true, 'display_url' => 'https://s.cdninstagram.com/cover.jpg'];
+        $page = fn ($data) => '<script>init('.json_encode(['contextJSON' => json_encode($data)]).')</script>';
+        Http::fakeSequence()->push($page(['context' => ['copyright_blocked' => true], 'gql_data' => ['shortcode_media' => $post]]))
+            ->push($page(['gql_data' => ['shortcode_media' => $post]]))
+            ->push($this->tiktok(['id' => '1234567890123456790', 'video' => ['playAddr' => 'https://v.tiktokcdn.com/other.mp4']]))
+            ->push($this->tiktok(['privateItem' => true, 'video' => ['playAddr' => 'https://v.tiktokcdn.com/private.mp4']]));
+        $this->resolve(self::IG)->assertForbidden();
+        $this->resolve(self::IG)->assertStatus(502);
+        $this->resolve(self::TT)->assertUnprocessable();
+        $this->resolve(self::TT)->assertForbidden();
+        $this->assertDatabaseCount('resolutions', 0);
     }
 
     public function test_mastodon_requires_public_non_sensitive_posts(): void

@@ -33,7 +33,7 @@ final class DownloadTest extends TestCase
         parent::setUp();
         Http::preventStrayRequests();
         Storage::fake('local');
-        config(['media.cobalt_url' => self::ORIGIN, 'media.sc_key' => null, 'media.max_items' => 35, 'media.max_bytes' => 268435456]);
+        config(['media.cobalt_url' => self::ORIGIN, 'media.max_items' => 35, 'media.max_bytes' => 268435456]);
         $this->client = User::create(['name' => 'demo']);
         Sanctum::actingAs($this->client);
     }

@@ -20,9 +20,28 @@ final class ProviderHttp
             }]);
     }
 
-    public function json(string $url, ?array $body = null, array $headers = [], int $limit = 2097152): array
+    /** Read a bounded public page, never follow redirects to login pages or other hosts. */
+    public function page(string $url, int $seconds = 12): string
     {
-        $http = $this->client($limit, 25)->acceptJson()->withHeaders($headers);
+        $limit = 6291456;
+        try {
+            $response = $this->client($limit, $seconds)->accept('text/html')->get($url);
+        } catch (Throwable) {
+            throw MediaError::unavailable();
+        }
+        if ($response->status() === 429) {
+            throw new MediaError('PROVIDER_BUSY', 'The social network is limiting requests. Try later.', 503);
+        }
+        if (! $response->ok() || ! $response->body() || strlen($response->body()) > $limit) {
+            throw new MediaError('PAGE_UNAVAILABLE', 'The network did not return a public page.');
+        }
+
+        return $response->body();
+    }
+
+    public function json(string $url, ?array $body = null, int $limit = 2097152): array
+    {
+        $http = $this->client($limit, 25)->acceptJson();
         try {
             $response = $body === null ? $http->get($url) : $http->post($url, $body);
             $data = $response->json();

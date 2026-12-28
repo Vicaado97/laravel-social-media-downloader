@@ -10,11 +10,16 @@ final class Cobalt
 {
     public function __construct(private ProviderHttp $http) {}
 
+    public static function configured(): bool
+    {
+        return (bool) preg_match('~^https?://(?:127\.0\.0\.1|localhost|cobalt)(?::[0-9]{1,5})?$~D', (string) config('media.cobalt_url'));
+    }
+
     private function origin(): string
     {
         $base = (string) config('media.cobalt_url');
-        if (! preg_match('~^(?:https://[a-zA-Z0-9.-]+|http://(?:127\.0\.0\.1|localhost|cobalt))(?::\d{1,5})?$~D', $base)) {
-            throw new MediaError('PROVIDER_NOT_CONFIGURED', 'Configure the Cobalt service origin.', 503);
+        if (! self::configured()) {
+            throw new MediaError('PROVIDER_NOT_CONFIGURED', 'This link needs the local Cobalt container.', 503);
         }
 
         return $base;
@@ -35,11 +40,10 @@ final class Cobalt
         if ($source->platform === 'youtube' && ! config('media.youtube')) {
             throw new MediaError('PLATFORM_DISABLED', 'YouTube processing is disabled for this deployment.', 403);
         }
-        $key = config('media.cobalt_key');
         $data = $this->http->json($this->origin().'/', [
             'url' => $source->url, 'downloadMode' => 'auto', 'videoQuality' => $quality,
             'alwaysProxy' => true, 'localProcessing' => 'disabled',
-        ], $key ? ['Authorization' => 'Api-Key '.$key] : []);
+        ]);
 
         // With alwaysProxy, Cobalt should only return same-origin tunnels. Never follow an external redirect.
         $items = match ($data['status'] ?? null) {

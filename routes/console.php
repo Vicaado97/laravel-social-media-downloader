@@ -115,6 +115,7 @@ Artisan::command('media:doctor', function (Cobalt $cobalt) {
             && Schema::hasTable('operators') && Schema::hasTable('media_activity'),
         'Persistent web sessions' => ! in_array(config('session.driver'), [null, 'array'], true),
         'Storage' => is_writable(storage_path('app/private')),
+        'HTML parsing' => class_exists(DOMDocument::class),
         'ZIP' => class_exists(ZipArchive::class),
         'FFmpeg' => (new Process([config('media.ffmpeg'), '-version']))->setTimeout(8)->run() === 0,
         'FFprobe' => (new Process([config('media.ffprobe'), '-version']))->setTimeout(8)->run() === 0,

@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Media\Platforms;
 use App\Models\TelegramMember;
 use App\Models\TelegramSetting;
-use App\Models\User;
 use App\Telegram\Bot;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -17,7 +16,7 @@ final class TelegramAdminController
 {
     private function sources(): array
     {
-        return app(Platforms::class)->listing(new User(['name' => 'telegram:guest']));
+        return app(Platforms::class)->listing();
     }
 
     public function index(Request $request, Bot $bot, string $section = 'settings')

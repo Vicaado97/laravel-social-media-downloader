@@ -60,18 +60,37 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
                 if (! Download::whereKey($this->id)->where('status', 'processing')->exists()) {
                     return;
                 }
-                $timeLeft = $deadline - time();
-                if ($timeLeft <= 0) {
-                    throw new MediaError('TIME_LIMIT', 'Try fewer items or a lower quality.');
-                }
                 $path = $root.$position.'.part';
-                $ext = $files->fetch($source->provider, $items[$position - 1], $path, $budget, min(120, $timeLeft));
-                if ($download->quality !== 'max' && in_array($ext, ['mp4', 'mov', 'mkv', 'webm'], true)) {
-                    $ext = app(VideoQuality::class)->limit($path, $download->quality, $budget, $deadline);
+                try {
+                    $timeLeft = $deadline - time();
+                    if ($timeLeft <= 0) {
+                        throw new MediaError('TIME_LIMIT', 'Try fewer items or a lower quality.');
+                    }
+                    $ext = $files->fetch($source->provider, $items[$position - 1], $path, $budget, min(120, $timeLeft));
+                    if ($download->quality !== 'max' && in_array($ext, ['mp4', 'mov', 'mkv', 'webm'], true)) {
+                        $ext = app(VideoQuality::class)->limit($path, $download->quality, $budget, $deadline);
+                    }
+                } catch (MediaError $error) {
+                    // A single stale CDN link must not discard the rest of a profile archive.
+                    if (! $download->profile_id) {
+                        throw $error;
+                    }
+                    if (is_file($path)) {
+                        unlink($path);
+                    }
+                    $lastError = $error;
+                    if (time() >= $deadline || $budget <= 0) {
+                        break;
+                    }
+
+                    continue;
                 }
                 $budget -= filesize($path);
                 $parts[sprintf('%s-%03d.%s', $download->platform, $position, $ext)] = $path;
                 Download::whereKey($this->id)->update(['processed' => count($parts)]);
+            }
+            if (! $parts) {
+                throw $lastError ?? MediaError::invalid();
             }
             if ($download->format === 'zip') {
                 $filename = $download->profile_id ? sprintf('%s-part-%03d.zip', $download->platform, $download->part) : $download->platform.'-media.zip';
@@ -90,6 +109,7 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
             // A concurrent DELETE cancels publication even if the transfer just finished.
             $saved = (bool) Download::whereKey($this->id)->where('status', 'processing')->update([
                 'status' => 'completed', 'filename' => $filename, 'bytes' => $size,
+                'error' => isset($lastError) ? json_encode(['code' => 'INCOMPLETE_PART', 'message' => 'Some files in this part were unavailable.']) : null,
                 'expires_at' => now()->addMinutes(config('media.file_minutes')),
             ]);
             if ($saved) {

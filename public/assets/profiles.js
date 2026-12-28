@@ -18,7 +18,7 @@ function offerProfile() {
     profileId = null;
     const enabled = $('profile-picker').dataset.enabled === '1';
     stage('Profile download', enabled ?
-        'Select what you have permission to save. Public posts will be grouped into ZIP parts. Some posts may be missing or restricted.' :
+        'Select what you have permission to save. Public posts will be grouped into ZIP parts. Instagram may show only recent posts. Private and restricted posts are skipped.' :
         'Profile downloads are off on this server. You can still paste a single post link.', 'pick');
     $('profile-picker').hidden = !enabled;
     modal.showModal();
@@ -49,7 +49,8 @@ async function checkProfile(id) {
         const count = parts.reduce((sum,p) => sum + p.items,0);
         const heading = {processing:'Collecting media…',failed:'No files ready',completed:'Profile export ready',partial:'Partial profile export'};
         const detail = [quantity(data.pages, 'page') + ' checked', quantity(count, 'file') + ' ready', quantity(data.skipped_posts, 'post') + ' skipped'].join(' · ');
-        stage(heading[data.status],detail + '. ' + (data.note || 'Only media returned by the provider can be included.'),busy?'busy':parts.length?'ready':'error');
+        const missing = data.skipped_files ? ' · ' + quantity(data.skipped_files, 'file') + ' unavailable' : '';
+        stage(heading[data.status],detail + missing + '. ' + (data.note || 'Only publicly available media is included.'),busy?'busy':parts.length?'ready':'error');
         const list = $('profile-files');
         list.hidden = false;
         list.replaceChildren();

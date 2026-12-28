@@ -47,9 +47,10 @@ final class DeliverTelegram implements ShouldBeEncrypted, ShouldQueue
         }
 
         $path = Storage::disk('local')->path($job->directory().'/'.$job->filename);
+        $notice = $job->profile_id && $job->processed < count($job->positions) ? ' · Partial ZIP ('.$job->processed.' of '.count($job->positions).' files)' : '';
         $oversize = $job->bytes > $bot->settings->uploadLimit();
         if (! $oversize && $bot->request('sendDocument', [
-            'chat_id' => $chat, 'caption' => ucfirst($job->platform).' · '.$job->filename,
+            'chat_id' => $chat, 'caption' => ucfirst($job->platform).' · '.$job->filename.$notice,
         ], $path)) {
             $member->increment('delivered');
             Activity::change($this->id, ['delivery' => 'uploaded']);
@@ -66,7 +67,7 @@ final class DeliverTelegram implements ShouldBeEncrypted, ShouldQueue
             return;
         }
         $path = URL::temporarySignedRoute('media.file', min(now()->addMinutes(5), $job->expires_at), ['id' => $job->id], absolute: false);
-        $sent = $bot->say($chat, $message.' Use this private link within 5 minutes. Anyone with the link can download the file.',
+        $sent = $bot->say($chat, $message.$notice.' Use this private link within 5 minutes. Anyone with the link can download the file.',
             [[['text' => 'Download file', 'url' => $origin.$path]]]);
         if ($sent) {
             $member->increment('delivered');

@@ -56,6 +56,6 @@ final class PlatformsTest extends TestCase
             yield $name.' file' => [$link, $name, 'direct'];
         }
         yield 'mastodon' => ['mastodon.social/@user/123', 'mastodon', 'mastodon'];
-        yield 'photo' => ['www.facebook.com/photo.php?fbid=1234567', 'facebook', 'graph_photo'];
+        yield 'photo' => ['www.facebook.com/photo.php?fbid=1234567', 'facebook', 'public_page'];
     }
 }

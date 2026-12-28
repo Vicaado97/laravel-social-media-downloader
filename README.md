@@ -2,13 +2,15 @@
 
 Laravel 13 website, API, Telegram bot and monitoring dashboard for authorized image, video, GIF and mixed gallery downloads. Resolve a link, choose items, then download one file or an ordered ZIP. The server adds no branding. It can prefer a clean source, reject unconfirmed ones or use the source variant.
 
+**Self-hosted downloads** — Instagram and TikTok profiles run in Laravel with no scraping service, API key or paid credits. Your server contacts the social networks and their file hosts directly. The included Docker Compose configuration can run Cobalt locally for additional sources. Telegram needs its own bot token only if you enable the bot.
+
 **Status** — This self-hosted application has nine versioned API operations and recognizes 26 source names. Availability varies by post, provider, location and permissions. See [verification results](#verification-results) before promising platform coverage. This repository does not deploy a public service.
 
 [Web downloader](#web-downloader) · [Profile downloads](#profile-downloads) · [Admin dashboard](#admin-dashboard) · [Telegram bot](#telegram-bot) · [OpenAPI 3.1 specification](postman/specs/openapi.yaml) · [HTTP test client](examples/smoke.php) · [Platform rules](app/Media/Platforms.php) · [Environment settings](.env.example)
 
 ## Start locally
 
-Install Git, PHP 8.3 or newer, Composer 2, FFmpeg with FFprobe and the PHP extensions for Laravel, cURL, fileinfo, PDO SQLite, mbstring, XML and ZIP. Use 64-bit PHP with process execution enabled. Docker Compose runs the optional [Cobalt v11 service](https://github.com/imputnet/cobalt/blob/main/docs/run-an-instance.md) for social links. The application, workers and storage run on the host. No frontend build is required.
+Install Git, PHP 8.3 or newer, Composer 2, FFmpeg with FFprobe and the PHP extensions for Laravel, cURL, DOM, fileinfo, PDO SQLite, mbstring, XML and ZIP. Use 64-bit PHP with process execution enabled. Docker Compose runs the optional [Cobalt v11 service](https://github.com/imputnet/cobalt/blob/main/docs/run-an-instance.md) for social links. The application, workers and storage run on the host. No frontend build is required.
 
 Use PowerShell or a Linux terminal.
 
@@ -21,7 +23,7 @@ php artisan media:doctor
 php artisan test
 ```
 
-`composer setup` installs the locked dependencies, creates the local configuration and SQLite file if missing, generates an application key if needed, and migrates the database. The tests use an isolated in-memory database. If Docker is unavailable, set `COBALT_URL=` in `.env` and skip the Docker command. The direct file routes, registered originals and native sources can run independently. Wait for Cobalt to start before running the doctor.
+`composer setup` installs the locked dependencies, creates the local configuration and SQLite file if missing, generates an application key if needed, and migrates the database. The tests use an isolated in-memory database. If Docker is unavailable, set `COBALT_URL=` in `.env` and skip the Docker command. Profile downloads, full Instagram and TikTok post URLs, direct files, registered originals and native sources can run independently. Wait for Cobalt to start before running the doctor.
 
 Run each of these commands in a **separate terminal** in the project directory.
 
@@ -41,7 +43,7 @@ php artisan schedule:work
 
 Open [the home page](http://127.0.0.1:8000/) once the server and worker are running. Choose **Try example** to load a public-domain photo. Select **Download**, check the selection and save the resulting file. A signed link can be refreshed in the result dialog while its export exists.
 
-The website uses Blade, local Poppins fonts, SVG icons and plain JavaScript. It needs no npm build or client-side API key. It uses separate session-scoped clients under `/web` and Laravel CSRF protection. The token and signed URL operations are available under `/api/v1`. API clients, web sessions and Telegram chats have separate job ownership. Named paid-provider credentials and private originals belonging to an API client are never shared with anonymous visitors.
+The website uses Blade, local Poppins fonts, SVG icons and plain JavaScript. It needs no npm build or client-side API key. It uses separate session-scoped clients under `/web` and Laravel CSRF protection. The token and signed URL operations are available under `/api/v1`. API clients, web sessions and Telegram chats have separate job ownership. An API client’s private originals are never shared with anonymous visitors.
 
 **Best quality** keeps the best file supplied by the provider. Web and Telegram users can choose a cap of 2160p, 1440p, 1080p, 720p, 480p or 360p. Larger videos are resized with FFmpeg to MP4 using H.264 and AAC when audio is present. The limit applies to the shorter side, including portrait videos. Smaller files stay at source resolution. Photo dimensions are preserved. These are quality ceilings, not a list of verified source renditions. Source byte limits still apply before conversion. Install FFmpeg with the `libx264` encoder and set `MEDIA_FFMPEG` and `MEDIA_FFPROBE` if the executables are outside the worker's PATH.
 
@@ -97,12 +99,13 @@ Official references include [webhook registration](https://core.telegram.org/bot
 
 Paste an Instagram profile URL such as `https://www.instagram.com/example/` or a TikTok profile URL such as `https://www.tiktok.com/@example`. Confirm permission and choose **Photos**, **Videos** or **Both**. The website shows progress and numbered ZIP parts, with up to 15 files per part. In Telegram, the bot checks the user's access and the platform switch before processing a request. Each confirmed profile counts as one request toward that user's daily limit.
 
-1. In **Admin → Profiles**, enter a [Scrape Creators](https://scrapecreators.com/) key. Laravel encrypts it using the app key. This is a separate, shared credential for profile exports.
-2. Enable only the channels you want to fund. Website, API and Telegram are off by default. Enabling the website lets anonymous visitors spend the shared budget.
-3. Set the page limit per export (default 5, maximum 100) and the daily page budget across all channels (default 10, resets at midnight UTC). Every page attempt reserves one unit before contacting the provider, even if the request fails. Review the provider's current pricing for [Instagram](https://docs.scrapecreators.com/v2/instagram/user/posts/) and [TikTok](https://docs.scrapecreators.com/v3/tiktok/profile/videos/).
-4. Keep the queue worker and scheduler running. Download the parts promptly, as each archive and its temporary link expire independently. The scan itself expires after 30 minutes.
+1. In **Admin → Profiles**, enable Website, Authenticated API or Telegram and click **Save settings**. The channels start off. A website switch enables requests from public visitors.
+2. Set **Pages per profile** (default 5, maximum 100) and **Pages per day** (default 10 across channels, resets at midnight UTC). These protect your server's storage and processing capacity. One page can require several requests to the social network. Each attempted page counts even if the network declines it.
+3. Keep the queue worker and scheduler running. Download parts promptly. Each file and its temporary link expire independently. The scan itself expires after 30 minutes.
 
-Use only public posts you own or have permission to save. Exports follow pagination and skip repeated or restricted posts. Limits, unavailable media and failed parts can result in a partial export. Even a completed scan only represents what the provider returned. TikTok can omit posts after full pagination. This feature does not access private accounts.
+Laravel reads Instagram's public profile preview and requests older posts when available. Instagram frequently shares only recent posts. TikTok's public profile supplies an identifier for the post listing. The worker follows each next page, stops on repeated cursors and removes duplicate post IDs. No additional Python tools or Cobalt process are required for profile links.
+
+Use only public posts you own or have permission to save. Private content, restricted downloads and unavailable videos are skipped. A single expired image does not discard other files in the same ZIP. Partial results include the available archives and show which limits or failures affected the export. Even a completed scan only covers the media the network made available.
 
 To start a scan with the API, send a JSON body to `POST /api/v1/profiles`. Use `photos`, `videos` or `both`. Optional `quality` and `watermark` follow the single-post settings.
 
@@ -114,7 +117,7 @@ To start a scan with the API, send a JSON body to `POST /api/v1/profiles`. Use `
 }
 ```
 
-Poll `GET /api/v1/profiles/{id}` with the same token. Use each ready part's signed `file_url` as returned. A result can be `processing`, `completed`, `partial` or `failed`. Check `note`, `skipped_posts` and the part errors. Use `DELETE /api/v1/profiles/{id}` to stop further pages and remove the export. Requests already sent to the provider may still count.
+Poll `GET /api/v1/profiles/{id}` with the same token. Use each ready part's signed `file_url` as returned. A result can be `processing`, `completed`, `partial` or `failed`. Check `note`, `skipped_posts`, `skipped_files` and the part errors. Use `DELETE /api/v1/profiles/{id}` to stop further pages and remove the export. Page attempts already made still count toward the daily limit.
 
 ## Verify a full download
 
@@ -197,9 +200,9 @@ Poll using the **download** ID from step 2. The job moves from `queued` to `proc
 | Cobalt | X/Twitter, Pinterest, Reddit, Bluesky, Snapchat, Vimeo, Dailymotion, Twitch clips, Tumblr, Streamable, Loom, Bilibili, VK, OK, RuTube and Newgrounds | Specific single post, video or clip paths. Provider capabilities vary. |
 | Conditional Cobalt | YouTube and Shorts | Remote YouTube processing is off by default. Only enable it for authorized use. |
 | Native | Public, non-sensitive `mastodon.social` statuses with approved attachment hosts | Other Mastodon instances are outside this allowlist. |
-| Native | Facebook photo ID links | Needs Graph credentials for the authorized client. |
+| Native | Full Instagram and TikTok post URLs and public profiles | Reads the public pages on your server, including embedded media, slideshows and carousels. A post may be missing or restricted. |
+| Native | Facebook photo ID links | The public page must identify the requested photo and link to a Facebook media host. |
 | Direct files | Reddit, Pinterest, X, Imgur, Tenor, Giphy, Wikimedia Commons and Flickr | Exact approved CDN hosts and media paths. A regular gallery webpage is distinct from a direct file. |
-| Optional metered service | TikTok, Instagram and Facebook | Select per client and platform. No automatic switch or paid request on Cobalt failure. |
 
 ### Watermark behavior
 
@@ -207,7 +210,7 @@ Poll using the **download** ID from step 2. The job moves from `queued` to `proc
 - `clean_only` requires evidence for every resolved item. The API returns `422 CLEAN_COPY_UNAVAILABLE` if the provider cannot confirm that an item is clean.
 - `source` requests the ordinary provider variant and skips registered originals.
 
-The API does not crop, blur or erase attribution. Cobalt output is labeled `unknown`. The [TikTok adapter](https://docs.scrapecreators.com/v2/tiktok/video/) understands an explicit clean download variant and the provider's watermark flag. A watermark status is evidence about a source variant. Logos already present in a creator's original may remain.
+The app preserves existing attribution. The local Cobalt service labels its output `unknown`. Native TikTok processing requires an explicit watermark flag to label a video `clean` or `present`. Otherwise it uses `unknown`. Strict mode may return no files, particularly on Instagram. Registered originals apply to single posts.
 
 To link verified originals to a client, first create that client with the token command. Run the following with your own URLs and local filenames. Use the same post URL for registration and resolution. The server stores the files privately until removed.
 
@@ -216,12 +219,12 @@ php artisan media:original CLIENT_NAME "POST_URL" first.jpg second.mp4 --confirm
 php artisan media:original CLIENT_NAME "POST_URL" --remove
 ```
 
-### Configure providers
+### Self-hosted processing
 
-- The provided Compose file binds Cobalt to loopback. Its advertised `API_URL` must match Laravel's `COBALT_URL` exactly apart from a trailing slash. Set `COBALT_API_KEY` only if required by your instance. Use the [upstream API contract](https://github.com/imputnet/cobalt/blob/main/docs/api.md) for deployment changes.
-- Facebook photos use `FACEBOOK_GRAPH_CLIENT`, `FACEBOOK_GRAPH_TOKEN` and `FACEBOOK_GRAPH_VERSION`. Provide a current version in the form `vN.N` and authorize only the appropriate client. Consult [Meta's Photo reference](https://developers.facebook.com/docs/graph-api/reference/photo/).
-- Optional [Scrape Creators](https://docs.scrapecreators.com/) requests require `SCRAPECREATORS_API_KEY`, `SCRAPECREATORS_CLIENT` and a comma-separated `SCRAPECREATORS_PLATFORMS` list such as `tiktok`. This sends selected links to an external provider and may consume paid credits. It takes precedence for those social links on that client. Leave all three empty to keep the integration off.
-- After a configuration change, clear or rebuild the config cache and restart queue workers. Never commit `.env` or social credentials.
+- The included Cobalt container listens on loopback. Use `COBALT_URL=http://127.0.0.1:9000` and match its advertised `API_URL`. The application accepts only loopback, localhost or the Docker service name `cobalt`. Leave `COBALT_URL=` empty to disable the container. Hosted downloader endpoints are rejected.
+- When local Cobalt is configured, supported single-post links use that instance. For a full Instagram or TikTok URL, Laravel can read the public post directly if the local service is unavailable. Profile scanning always runs in PHP. No browser cookies or social-account passwords are required.
+- On upgrade, retire any old downloader credentials in your deployment. The current code ignores the old provider configuration and any encrypted key left in the legacy settings table. Existing channel switches and limits are preserved. Clear cached configuration and restart queue workers so they load the new code.
+- The optional Telegram bot communicates with Telegram's own servers. HTTPS, a bot token and a running queue are still required for delivery.
 
 ## Verification results
 
@@ -230,17 +233,16 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | Check | Observed result |
 | --- | --- |
 | Fresh setup | Laravel 13.49, PHP 8.4, SQLite migrations, database queue and real HTTP client |
-| Automated suite | 78 tests, 649 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
+| Automated suite | 83 tests, 686 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
 | Real file transfer | Wikimedia JPEG, 9,022 bytes, and WebM, 9,500,335 bytes |
 | Real social gallery | Bluesky post through Cobalt 11.7.1, four WebP items in a checked ZIP |
 | Web browser | Chromium desktop and mobile layouts. Saved a real JPEG, selected only images 2 and 4 from a live Bluesky gallery and verified both ZIP entries, then downloaded a 640 × 360 MP4 using the 360p control. |
 | Dashboard | Signed in with a temporary test account, checked the live charts and services, changed filters and confirmed logout blocked further access. |
 | Telegram | Simulated Bot API responses with real Laravel queue, ZIP, upload request and signed link checks. No live bot credentials or registered public webhook were used. |
 | Facebook | A Reel and a watch link resolved as videos. No media transfer verified on these examples. |
-| Instagram | A ten-item mixed carousel and an ordinary video resolved. A Reel returned only its cover on one run and was unavailable on the repeat run. The single photo sample was unavailable. |
-| TikTok | Both live Cobalt examples were unavailable. Clean-variant selection was verified with fixtures. |
-| Profile exports | Simulated Instagram and TikTok pages, permission checks, quotas, cancellation and ZIP transfers. Verified the picker, ZIP contents and progress in Chromium. |
-| Credential-based routes | Simulated responses only. No Graph or metered provider credentials used. |
+| Instagram | The native reader resolved a standalone image. A live public profile shared six recent posts. Three photos passed ZIP verification, two video links resolved and one video was restricted. Instagram did not expose older posts. |
+| TikTok | The native reader listed 78 distinct posts across six pages on the tested profile. A single video and a four-image post resolved. Two pages of photos produced ZIPs of 11 and 5 images. |
+| Profile exports | Verified three real ZIPs via the HTTP API, database worker and signed links with local Cobalt disabled. Used silent video fixtures for conversion and mixed-gallery tests. Checked channel settings, picker and ZIP transfer in desktop and mobile Chromium. |
 
 ## Operations
 
@@ -257,7 +259,7 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | --- | --- |
 | Job remains queued | Start the queue worker and confirm both processes use the same database and queue. |
 | Resolution expired | Resolve again and start the job promptly. |
-| Provider unavailable | Run the doctor. Check the service address, credentials, source availability and provider health. |
+| Provider unavailable | Run the doctor. Check the local container, network connectivity and public access to the post. |
 | Video unavailable | A cover image alone cannot satisfy a Reel request. Use an authorized original when available. |
 | Signed URL fails | Poll the job for a fresh URL, keep the entire query intact and check server time. |
 | Invalid media | The worker rejected a corrupt, unsupported or mismatched file. Confirm FFprobe can run. |

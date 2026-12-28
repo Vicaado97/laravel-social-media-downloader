@@ -1,15 +1,13 @@
 'use strict';
 
 const field = id => document.getElementById(id);
-async function save(remove) {
+async function save() {
     const form = field('profile-settings');
     const status = field('feedback');
     const payload = {
-        remove, provider_key:field('provider').value.trim(),
         web:field('web').checked, api:field('api').checked, telegram:field('telegram').checked,
         page_limit:Number(field('pages').value),daily_budget:Number(field('budget').value)
     };
-    field('provider').value = '';
     status.hidden = true;
     form.querySelectorAll('button').forEach(b => b.disabled = true);
     try {
@@ -30,10 +28,7 @@ async function save(remove) {
         form.querySelectorAll('button').forEach(b => b.disabled = false);
     }
 }
-field('profile-settings').onsubmit = event => { event.preventDefault(); save(false); };
-field('remove')?.addEventListener('click', () => {
-    if (confirm('Remove the key and disable all profile downloads?')) save(true);
-});
+field('profile-settings').onsubmit = event => { event.preventDefault(); save(); };
 if (sessionStorage.getItem('profilesSaved')) {
     sessionStorage.removeItem('profilesSaved');
     field('feedback').textContent = 'Profile settings saved.';

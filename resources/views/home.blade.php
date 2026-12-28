@@ -102,11 +102,11 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
         <div><div class="eyebrow">FAQ</div><h2>Frequently asked<br>questions</h2></div>
         <div>
         @foreach([
-            'Can I download a whole profile?' => 'If enabled by the site owner, paste a public Instagram or TikTok profile link and choose photos, videos or both. Only save content with permission. The provider may omit posts, and page limits apply.',
+            'Can I download a whole profile?' => 'If enabled by the site owner, paste a public Instagram or TikTok profile link and choose photos, videos or both. Only save content with permission. Instagram may show only recent posts, and page limits apply.',
             'What links can I use?' => 'Use a direct public post or supported file link. Private content and login pages are unavailable. A supported platform may still restrict individual posts.',
             'Can I save photos from a carousel?' => 'Yes. Choose the photos or videos you want after checking the link. Multiple selections download together as a ZIP, in the original order.',
             'Can I download a video without a watermark?' => 'Prefer clean looks for a verified clean source first. Watermark-free only rejects unverified media. Droply adds no branding and keeps any marks already embedded in a file.',
-            'Which video quality should I choose?' => 'Best quality keeps the provider’s file. A resolution such as 720p caps the shorter side of the frame. Lower settings can save space, and smaller originals stay at their native size.',
+            'Which video quality should I choose?' => 'Best quality keeps the original file. A resolution such as 720p caps the shorter side of the frame. Lower settings can save space, and smaller originals stay at their native size.',
             'How long do download links last?' => 'Signed links last up to five minutes. Completed exports are held for '.config('media.file_minutes').' minutes, then scheduled for deletion. Keep your link private.',
             'Why did my download fail?' => 'A post might be restricted, deleted or too large. Try a public post, select fewer items, or retry later if a service is busy.',
         ] as $q=>$a)

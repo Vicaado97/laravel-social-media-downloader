@@ -6,25 +6,13 @@ use App\Media\MediaError;
 use App\Media\Platforms;
 use App\Media\ProviderHttp;
 use App\Media\Source;
-use App\Models\User;
 
 final class NativeMedia
 {
     public function __construct(private ProviderHttp $http, private Platforms $platforms) {}
 
-    public function resolve(User $client, Source $source): array
+    public function resolve(Source $source): array
     {
-        if ($source->provider === 'graph_photo') {
-            if (! $this->platforms->graph($client)) {
-                throw new MediaError('PROVIDER_NOT_CONFIGURED', 'Facebook photos require an authorized Graph client.', 503);
-            }
-            $data = $this->http->json('https://graph.facebook.com/'.config('media.facebook_version').'/'.$source->objectId.'?fields=images',
-                headers: ['Authorization' => 'Bearer '.config('media.facebook_token')]);
-            $largest = collect($data['images'] ?? [])->filter(fn ($v) => is_array($v) && isset($v['source']))
-                ->sortByDesc(fn ($v) => (int) ($v['width'] ?? 0) * (int) ($v['height'] ?? 0))->first();
-
-            return [$this->item($source, 'image', $largest['source'] ?? null)];
-        }
         if ($source->provider === 'mastodon') {
             $data = $this->http->json('https://mastodon.social/api/v1/statuses/'.$source->objectId);
             if (($data['visibility'] ?? null) !== 'public' || ($data['sensitive'] ?? true)) {
@@ -60,7 +48,6 @@ final class NativeMedia
         $ok = match ($provider) {
             'direct' => $this->platforms->parse($url)->provider === 'direct',
             'mastodon' => preg_match('~^https://(?:files\.mastodon\.social|mastodon\.social)/(?:media_attachments|system/media_attachments)/~D', $url),
-            'graph_photo' => preg_match('~^https://(?:[a-z0-9-]+\.)+fbcdn\.net/~iD', $url),
             default => false,
         };
         if (! $ok) {

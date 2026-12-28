@@ -9,9 +9,9 @@ use Illuminate\Http\Request;
 
 final class MediaController
 {
-    public function platforms(Request $request, Platforms $platforms): JsonResponse
+    public function platforms(Platforms $platforms): JsonResponse
     {
-        return response()->json(['data' => $platforms->listing($request->user()),
+        return response()->json(['data' => $platforms->listing(),
             'limits' => ['max_bytes' => config('media.max_bytes'), 'max_items' => config('media.max_items')]])->header('Cache-Control', 'private, no-store');
     }
 

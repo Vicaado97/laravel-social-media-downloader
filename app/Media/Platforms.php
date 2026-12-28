@@ -2,7 +2,7 @@
 
 namespace App\Media;
 
-use App\Models\User;
+use App\Media\Providers\Cobalt;
 
 final class Platforms
 {
@@ -41,27 +41,13 @@ final class Platforms
         'live.staticflickr.com' => ['flickr', '\d+/\d+_[a-z0-9]+(?:_[a-z0-9]+)?\.(?:jpg|jpeg|png|gif)'],
     ];
 
-    public function external(User $client, string $id): bool
-    {
-        return in_array($id, ['tiktok', 'instagram', 'facebook'], true)
-            && config('media.sc_client') === $client->name && config('media.sc_key')
-            && in_array($id, config('media.sc_platforms'), true);
-    }
-
-    public function graph(User $client): bool
-    {
-        return config('media.facebook_client') === $client->name && config('media.facebook_token')
-            && preg_match('/^v\d+\.\d+$/D', (string) config('media.facebook_version'));
-    }
-
-    public function listing(User $client): array
+    public function listing(): array
     {
         $rows = [];
         foreach (self::POSTS as $id => [$hosts,,$media]) {
-            $external = $this->external($client, $id);
-            $routes = ['cobalt' => ! $external && config('media.cobalt_url') && ($id !== 'youtube' || config('media.youtube'))];
-            if (in_array($id, ['tiktok', 'instagram', 'facebook'], true)) {
-                $routes['scrapecreators'] = $external;
+            $routes = ['cobalt' => Cobalt::configured() && ($id !== 'youtube' || config('media.youtube'))];
+            if (in_array($id, ['instagram', 'tiktok', 'facebook'], true)) {
+                $routes['public_page'] = true;
             }
             $rows[$id] = ['id' => $id, 'media' => explode(' ', $media), 'routes' => $routes];
         }
@@ -69,7 +55,6 @@ final class Platforms
             $rows[$id] ??= ['id' => $id, 'media' => $id === 'flickr' ? ['image', 'gif'] : ['image', 'gif', 'video'], 'routes' => []];
             $rows[$id]['routes']['direct'] = true;
         }
-        $rows['facebook']['routes']['graph_photo'] = ! $this->external($client, 'facebook') && $this->graph($client);
         $rows['mastodon'] = ['id' => 'mastodon', 'media' => ['image', 'video', 'gallery'], 'routes' => ['mastodon' => true]];
 
         return array_values($rows);
@@ -109,10 +94,10 @@ final class Platforms
             }
             if ($id === 'facebook' && $host !== 'fb.watch') {
                 if (in_array($path, ['/photo', '/photo.php'], true) && is_string($q['fbid'] ?? null) && ctype_digit($q['fbid'])) {
-                    return new Source($id, 'https://www.facebook.com/photo/?fbid='.$q['fbid'], 'graph_photo', $q['fbid']);
+                    return new Source($id, 'https://www.facebook.com/photo/?fbid='.$q['fbid'], 'public_page', $q['fbid']);
                 }
                 if (preg_match('~^/[\w.]+/photos/(?:[\w.]+/)?(\d+)$~D', $path, $m)) {
-                    return new Source($id, 'https://www.facebook.com/photo/?fbid='.$m[1], 'graph_photo', $m[1]);
+                    return new Source($id, 'https://www.facebook.com/photo/?fbid='.$m[1], 'public_page', $m[1]);
                 }
                 if (in_array($path, ['/watch', '/video.php', ''], true) && is_string($q['v'] ?? null) && ctype_digit($q['v'])) {
                     return new Source($id, 'https://www.facebook.com/watch/?v='.$q['v'], 'cobalt');

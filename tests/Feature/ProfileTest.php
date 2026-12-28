@@ -25,15 +25,17 @@ final class ProfileTest extends TestCase
 
     private const PHOTO = 'https://scontent.cdninstagram.com/test.png';
 
-    private const IG = 'https://api.scrapecreators.com/v2/instagram/user/posts?handle=demo';
+    private const IG = 'https://www.instagram.com/demo/embed/';
 
-    private const TT = 'https://api.scrapecreators.com/v3/tiktok/profile/videos?handle=demo';
+    private const MORE = 'https://www.instagram.com/api/v1/feed/user/123/?count=12';
+
+    private const TT = 'https://www.tiktok.com/@demo';
+
+    private const FEED = 'https://www.tiktok.com/api/creator/item_list/?aid=1988&app_name=tiktok_web&device_platform=web_pc&language=en&secUid=publicUserId&type=1&count=15&cursor=';
 
     private const FORM = ['url' => 'https://www.instagram.com/demo/', 'rights_confirmed' => true, 'selection' => 'both'];
 
     private const TIKTOK = 'https://www.tiktok.com/@demo?share=1';
-
-    private const KEY = 'profile-provider-test-key';
 
     private string $png;
 
@@ -48,12 +50,28 @@ final class ProfileTest extends TestCase
 
     private function enable(array $extra = []): void
     {
-        ProfileSetting::first()->update($extra + ['provider_key' => self::KEY, 'web' => true, 'api' => true, 'telegram' => true]);
+        ProfileSetting::first()->update($extra + ['web' => true, 'api' => true, 'telegram' => true]);
     }
 
     private function photo(string $id): array
     {
         return ['pk' => $id, 'image_versions2' => ['candidates' => [['url' => self::PHOTO]]]];
+    }
+
+    private function instagram(array $posts, ?int $count = null, array $attributes = []): string
+    {
+        $data = ['context' => $attributes + ['username' => 'demo', 'owner_id' => '123', 'posts_count' => $count ?? count($posts),
+            'graphql_media' => array_map(fn ($post) => ['shortcode_media' => $post], $posts)]];
+
+        return '<script>init('.json_encode(['isProfileEmbed' => true, 'contextJSON' => json_encode($data)]).')</script>';
+    }
+
+    private function tiktok(array $attributes = []): string
+    {
+        $user = $attributes + ['uniqueId' => 'demo', 'privateAccount' => false, 'secUid' => 'publicUserId'];
+
+        return '<script type="application/json" id="__UNIVERSAL_DATA_FOR_REHYDRATION__">'.json_encode([
+            '__DEFAULT_SCOPE__' => ['webapp.user-detail' => ['userInfo' => ['user' => $user]]]]).'</script>';
     }
 
     public function test_only_profile_urls_are_recognized(): void
@@ -66,7 +84,7 @@ final class ProfileTest extends TestCase
         $this->assertSame('demo', ProfileFeed::parse(self::FORM['url'])->objectId);
     }
 
-    public function test_admin_opt_in_keeps_provider_key_secret_and_separates_channels(): void
+    public function test_admin_enables_channels_without_a_provider_key(): void
     {
         $this->get('/admin/profiles')->assertRedirect('/admin/login');
         $this->postJson('/web/profiles', self::FORM)->assertForbidden();
@@ -75,13 +93,14 @@ final class ProfileTest extends TestCase
         DB::table('operators')->insert(['email' => 'profiles@example.test', 'password' => Hash::make($pass)]);
         $this->post('/admin/login', ['email' => 'profiles@example.test', 'password' => $pass])->assertRedirect('/admin');
         $settings = ['api' => true, 'web' => false, 'telegram' => true, 'page_limit' => 3, 'daily_budget' => 10];
-        $this->postJson('/admin/profiles', $settings)->assertUnprocessable();
-        $this->postJson('/admin/profiles', $settings + ['provider_key' => self::KEY])->assertOk()->assertDontSee(self::KEY);
-        $this->get('/admin/profiles')->assertOk()->assertDontSee(self::KEY);
-        $this->assertNotSame(self::KEY, DB::table('profile_settings')->value('provider_key'));
+        $this->postJson('/admin/profiles', ['page_limit' => 0] + $settings)->assertUnprocessable();
+        $this->postJson('/admin/profiles', $settings)->assertOk();
+        $this->get('/admin/profiles')->assertOk()->assertDontSee('type="password"', false)->assertSee('Your server');
+        $this->assertTrue(ProfileSetting::allowed('api')->api);
+        $this->assertTrue(ProfileSetting::allowed('telegram')->telegram);
         $this->postJson('/web/profiles', self::FORM)->assertForbidden();
-        $this->postJson('/admin/profiles', $settings + ['remove' => true])->assertOk();
-        $this->assertNull(ProfileSetting::first()->provider_key);
+        $this->postJson('/admin/profiles', ['web' => true] + $settings)->assertOk();
+        $this->get('/')->assertSee('data-enabled="1"', false);
         Http::assertNothingSent();
     }
 
@@ -89,14 +108,14 @@ final class ProfileTest extends TestCase
     {
         $this->enable();
         $mixed = ['pk' => '1', 'carousel_media' => [$this->photo('a'), $this->photo('b'), ['media_type' => 2, 'video_versions' => [['url' => 'https://scontent.cdninstagram.com/not-selected.mp4']]]]];
-        Http::fake([self::IG => Http::response(['success' => true, 'items' => [$mixed], 'more_available' => true, 'next_max_id' => 'page_2']),
-            self::IG.'&next_max_id=page_2' => Http::response(['success' => true, 'items' => [$mixed, $this->photo('2')], 'more_available' => false]),
+        Http::fake([self::IG => Http::response($this->instagram([$mixed], 2)),
+            self::MORE => Http::response(['status' => 'ok', 'items' => [$mixed, $this->photo('2')], 'more_available' => false]),
             self::PHOTO => fn () => Http::response($this->png)]);
         $id = $this->postJson('/web/profiles', ['selection' => 'photos'] + self::FORM)->assertAccepted()->json('data.id');
         $data = $this->getJson('/web/profiles/'.$id)->assertOk()->assertJsonPath('data.status', 'completed')->assertJsonCount(2, 'data.parts')
             ->assertJsonPath('data.pages', 2)->assertJsonPath('data.parts.0.items', 2)->assertJsonPath('data.parts.1.items', 1)
             ->assertDontSee('cdninstagram')->json('data');
-        Http::assertSent(fn ($r) => $r->url() === self::IG.'&next_max_id=page_2' && $r->hasHeader('x-api-key', self::KEY));
+        Http::assertSent(fn ($r) => $r->url() === self::MORE && ! $r->hasHeader('x-api-key') && ! $r->hasHeader('Authorization'));
         $file = $this->get($data['parts'][0]['file_url'])->assertDownload('instagram-part-001.zip');
         $archive = new ZipArchive;
         $this->assertTrue($archive->open($file->baseResponse->getFile()->getPathname()));
@@ -118,30 +137,32 @@ final class ProfileTest extends TestCase
         $file = Storage::disk('local')->path('short.mp4');
         (new Process(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=64x48:duration=0.2', '-an', '-c:v', 'mpeg4', '-y', $file]))->mustRun();
         $url = 'https://v16.tiktokcdn.com/file.mp4';
-        $clip = ['aweme_id' => '2', 'video' => ['play_addr' => ['url_list' => [$url]]]];
-        $image = ['aweme_id' => '3', 'image_post_info' => ['images' => [['display_image' => ['url_list' => ['https://p.tiktokcdn.com/x.png']]]]]];
-        Http::fake([self::TT => Http::response(['success' => true, 'aweme_list' => [], 'has_more' => 1, 'max_cursor' => 301]),
-            self::TT.'&max_cursor=301' => Http::response(['success' => true, 'aweme_list' => [$image, $clip, ['aweme_id' => '4', 'prevent_download' => true] + $clip], 'has_more' => 0]),
+        $clip = ['id' => '2', 'author' => ['uniqueId' => 'demo'], 'video' => ['playAddr' => $url]];
+        $image = ['id' => '3', 'imagePost' => ['images' => [['imageURL' => ['urlList' => ['https://p.tiktokcdn.com/x.png']]]]]];
+        Http::fake([self::TT => Http::response($this->tiktok()),
+            self::FEED.'0' => Http::response(['itemList' => [], 'hasMore' => true, 'cursor' => 301]),
+            self::FEED.'301' => Http::response(['itemList' => [$image, $clip, ['id' => '4', 'prevent_download' => true] + $clip], 'hasMore' => false]),
             $url => Http::response(file_get_contents($file))]);
         $id = $this->postJson('/api/v1/profiles', ['url' => self::TIKTOK, 'selection' => 'videos'] + self::FORM)->assertAccepted()->json('data.id');
         $this->getJson('/api/v1/profiles/'.$id)->assertJsonPath('data.status', 'partial')->assertJsonPath('data.parts.0.items', 1)
             ->assertJsonPath('data.pages', 2)->assertJsonPath('data.skipped_posts', 1);
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
     }
 
     public function test_repeated_cursor_and_daily_cap_cannot_run_away(): void
     {
         $this->enable(['daily_budget' => 2]);
-        $body = ['success' => true, 'items' => [$this->photo('1')], 'next_max_id' => 'same', 'more_available' => true];
-        Http::fake([self::IG.'*' => fn () => Http::response($body), self::PHOTO => Http::response($this->png)]);
-        $id = $this->postJson('/web/profiles', self::FORM)->assertAccepted()->json('data.id');
+        $body = ['itemList' => [['id' => '1', 'createTime' => 100, 'imagePost' => ['images' => [['imageURL' => ['urlList' => ['https://p.tiktokcdn.com/x.png']]]]]]], 'hasMorePrevious' => true];
+        Http::fake([self::TT => Http::response($this->tiktok()), self::FEED.'0' => Http::response($body), self::FEED.'100000' => Http::response($body),
+            'https://p.tiktokcdn.com/x.png' => Http::response($this->png)]);
+        $id = $this->postJson('/web/profiles', ['url' => self::TT] + self::FORM)->assertAccepted()->json('data.id');
         $this->getJson('/web/profiles/'.$id)->assertJsonPath('data.status', 'partial')->assertJsonPath('data.pages', 2)
-            ->assertJsonPath('data.note', 'The provider did not supply a new page cursor.');
+            ->assertJsonPath('data.note', 'The social network did not provide another page.');
         $this->postJson('/web/profiles', self::FORM)->assertStatus(429);
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
     }
 
-    public function test_web_cancellation_prevents_metered_requests(): void
+    public function test_web_cancellation_prevents_social_network_requests(): void
     {
         $this->enable();
         Queue::fake();
@@ -157,10 +178,77 @@ final class ProfileTest extends TestCase
         $private = ['pk' => 'p', 'user' => ['is_private' => true]] + $this->photo('1');
         $denied = ['pk' => 'denied', 'is_downloadable' => 0, 'carousel_media' => [$this->photo('x')]];
         $untrusted = ['pk' => 'unknown', 'image_versions2' => ['candidates' => [['url' => 'https://example.org/other.jpg']]]];
-        Http::fake([self::IG => Http::response(['success' => true, 'items' => [$private, $untrusted, $denied]])]);
+        Http::fake([self::IG => Http::response($this->instagram([$private, $untrusted, $denied]))]);
         $id = $this->postJson('/web/profiles', self::FORM)->assertAccepted()->json('data.id');
         $this->getJson('/web/profiles/'.$id)->assertJsonPath('data.status', 'failed')->assertJsonPath('data.skipped_posts', 3);
         Http::assertSentCount(1);
+    }
+
+    public function test_instagram_video_details_skip_covers_and_restricted_or_wrong_owners(): void
+    {
+        $this->enable();
+        $url = 'https://s.cdninstagram.com/authorized.mp4';
+        $post = fn ($id) => ['id' => $id, 'shortcode' => 'Clip'.$id, 'is_video' => true, 'display_url' => self::PHOTO];
+        $detail = fn ($i, $blocked, $owner) => '<script>init('.json_encode(['contextJSON' => json_encode([
+            'context' => ['copyright_blocked' => $blocked],
+            'gql_data' => ['shortcode_media' => $post($i) + ['video_url' => $url, 'owner' => ['username' => $owner]]],
+        ])]).')</script>';
+        $path = Storage::disk('local')->path('silent.mp4');
+        (new Process(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=64x48:duration=0.2', '-an', '-c:v', 'mpeg4', '-y', $path]))->mustRun();
+        Http::fake([
+            self::IG => Http::response($this->instagram([$post(1), $post(2), $post(3)])),
+            'https://www.instagram.com/p/Clip1/embed/' => Http::response($detail(1, false, 'demo')),
+            'https://www.instagram.com/p/Clip2/embed/' => Http::response($detail(2, true, 'demo')),
+            'https://www.instagram.com/p/Clip3/embed/' => Http::response($detail(3, false, 'other')),
+            $url => Http::response(file_get_contents($path)),
+        ]);
+        $id = $this->postJson('/web/profiles', ['selection' => 'videos'] + self::FORM)->assertAccepted()->json('data.id');
+        $data = $this->getJson('/web/profiles/'.$id)->assertJsonPath('data.status', 'partial')->assertJsonPath('data.skipped_posts', 2)
+            ->assertJsonPath('data.parts.0.items', 1)->json('data');
+        $file = $this->get($data['parts'][0]['file_url'])->assertDownload();
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($file->baseResponse->getFile()->getPathname()));
+        $this->assertSame('instagram-001.mp4', $zip->getNameIndex(0));
+        $zip->close();
+        Http::assertSentCount(5);
+    }
+
+    public function test_unavailable_older_pages_leave_a_downloadable_partial_preview(): void
+    {
+        $this->enable();
+        $photo = ['id' => '999', '__typename' => 'GraphImage', 'owner' => ['username' => 'demo'], 'display_url' => self::PHOTO];
+        Http::fake([self::IG => Http::response($this->instagram([$photo], 88)),
+            self::MORE => Http::response('Login required', 403), self::PHOTO => Http::response($this->png)]);
+        $id = $this->postJson('/web/profiles', self::FORM)->assertAccepted()->json('data.id');
+        $link = $this->getJson('/web/profiles/'.$id)->assertOk()->assertJsonPath('data.status', 'partial')
+            ->assertJsonPath('data.parts.0.items', 1)->assertJsonPath('data.pages', 1)->json('data.parts.0.file_url');
+        $this->get($link)->assertDownload();
+        Http::assertSentCount(3);
+    }
+
+    public function test_one_bad_file_does_not_lose_the_rest_of_an_archive(): void
+    {
+        $this->enable();
+        $expired = ['id' => 'x', 'display_url' => 'https://imgs.cdninstagram.com/expired.jpg'];
+        Http::fake([self::IG => Http::response($this->instagram([$expired, $this->photo('y')])),
+            $expired['display_url'] => Http::response('Gone', 410), self::PHOTO => Http::response($this->png)]);
+        $id = $this->postJson('/web/profiles', self::FORM)->assertAccepted()->json('data.id');
+        $link = $this->getJson('/web/profiles/'.$id)->assertOk()->assertJsonPath('data.status', 'partial')
+            ->assertJsonPath('data.parts.0.items', 1)->assertJsonPath('data.skipped_files', 1)
+            ->assertJsonPath('data.parts.0.error.code', 'INCOMPLETE_PART')->json('data.parts.0.file_url');
+        $this->get($link)->assertDownload();
+    }
+
+    public function test_private_or_mismatched_profiles_make_no_media_requests(): void
+    {
+        $this->enable();
+        Http::fake([self::TT => Http::response($this->tiktok(['privateAccount' => true])),
+            self::IG => Http::response($this->instagram([$this->photo('x')], 20, ['username' => 'unrelated']))]);
+        foreach ([self::TT, self::FORM['url']] as $url) {
+            $id = $this->postJson('/web/profiles', ['url' => $url] + self::FORM)->assertAccepted()->json('data.id');
+            $this->getJson('/web/profiles/'.$id)->assertOk()->assertJsonPath('data.status', 'failed')->assertJsonCount(0, 'data.parts');
+        }
+        Http::assertSentCount(2);
     }
 
     public function test_telegram_profile_requires_opt_in_before_sending_a_zip_and_obeys_platform_policy(): void
@@ -169,7 +257,7 @@ final class ProfileTest extends TestCase
         $secret = str_repeat('a', 40);
         config(['telegram.token' => '1234:fixture-telegram-provider-test', 'telegram.secret' => $secret]);
         Http::fake(['https://api.telegram.org/*' => fn () => Http::response(['ok' => true]),
-            self::IG => Http::response(['success' => true, 'items' => [$this->photo('a')], 'more_available' => true, 'next_max_id' => 'b']),
+            self::IG => Http::response($this->instagram([$this->photo('a')], 2)),
             self::PHOTO => Http::response($this->png)]);
         $message = ['text' => self::FORM['url'], 'from' => ['id' => 42], 'chat' => ['type' => 'private', 'id' => 42]];
         $headers = ['X-Telegram-Bot-Api-Secret-Token' => $secret];

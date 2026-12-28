@@ -4,7 +4,7 @@ namespace App\Media;
 
 use App\Media\Providers\Cobalt;
 use App\Media\Providers\NativeMedia;
-use App\Media\Providers\ScrapeCreators;
+use App\Media\Providers\SocialMedia;
 use App\Models\Resolution;
 use App\Models\User;
 
@@ -15,7 +15,7 @@ final class Resolver
         private Originals $originals,
         private Cobalt $cobalt,
         private NativeMedia $native,
-        private ScrapeCreators $external
+        private SocialMedia $social
     ) {}
 
     public function resolve(User $user, string $url, string $quality, string $watermark): Resolution
@@ -35,12 +35,22 @@ final class Resolver
         $items = $watermark === 'source' ? null : $this->originals->find($user, $source);
         if ($items) {
             $provider = 'original';
-        } elseif ($provider !== 'direct' && $this->platforms->external($user, $source->platform)
-            && ($source->platform === 'tiktok' || $watermark !== 'clean_only')) {
-            $provider = 'scrapecreators';
-            $items = $this->external->resolve($source, $quality, $watermark);
+        } elseif ($this->social->supports($source) && ($watermark !== 'clean_only' || $source->platform === 'tiktok')) {
+            if ($provider === 'cobalt' && Cobalt::configured() && $watermark !== 'clean_only') {
+                try {
+                    $items = $this->cobalt->resolve($source, $quality);
+                } catch (MediaError $error) {
+                    if (! in_array($error->reason, ['PROVIDER_UNAVAILABLE', 'POST_UNAVAILABLE'], true)) {
+                        throw $error;
+                    }
+                }
+            }
+            if (! $items) {
+                $provider = 'public_page';
+                $items = $this->social->resolve($source, $watermark);
+            }
         } elseif ($watermark !== 'clean_only') {
-            $items = $provider === 'cobalt' ? $this->cobalt->resolve($source, $quality) : $this->native->resolve($user, $source);
+            $items = $provider === 'cobalt' ? $this->cobalt->resolve($source, $quality) : $this->native->resolve($source);
         }
         if ($watermark === 'clean_only' && (! $items || collect($items)->contains(fn ($item) => $item['watermark'] !== 'clean'))) {
             throw new MediaError('CLEAN_COPY_UNAVAILABLE', 'No confirmed watermark-free version is available for this post.');
