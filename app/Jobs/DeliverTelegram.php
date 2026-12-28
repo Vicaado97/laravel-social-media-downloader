@@ -3,8 +3,10 @@
 namespace App\Jobs;
 
 use App\Media\Activity;
-use App\Media\Client;
+use App\Media\MediaError;
 use App\Models\Download;
+use App\Models\TelegramMember;
+use App\Telegram\Access;
 use App\Telegram\Bot;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -20,23 +22,36 @@ final class DeliverTelegram implements ShouldBeEncrypted, ShouldQueue
 
     public int $timeout = 160;
 
-    public function __construct(private string $id, private string $chat) {}
+    public function __construct(private string $id) {}
 
     public function handle(Bot $bot): void
     {
-        $job = Download::where('user_id', Client::temporary('telegram', $this->chat)->id)->find($this->id);
+        $job = Download::find($this->id);
+        $member = $job?->telegram_member_id ? TelegramMember::find($job->telegram_member_id) : null;
+        if (! $member) {
+            return;
+        }
+        try {
+            Access::check($bot, $member, $job->platform);
+        } catch (MediaError) {
+            Activity::change($this->id, ['delivery' => 'blocked']);
+
+            return;
+        }
+        $chat = $member->chat_id;
         if (! $job || $job->status !== 'completed' || $job->expires_at->isPast()) {
-            $bot->say($this->chat, $job?->error['message'] ?? 'This download is unavailable. Send the link again.');
+            $bot->say($chat, $job?->error['message'] ?? 'This download is unavailable. Send the link again.');
             Activity::change($this->id, ['delivery' => 'failed']);
 
             return;
         }
 
         $path = Storage::disk('local')->path($job->directory().'/'.$job->filename);
-        $oversize = $job->bytes > config('telegram.max_bytes');
+        $oversize = $job->bytes > $bot->settings->uploadLimit();
         if (! $oversize && $bot->request('sendDocument', [
-            'chat_id' => $this->chat, 'caption' => ucfirst($job->platform).' · '.$job->filename,
+            'chat_id' => $chat, 'caption' => ucfirst($job->platform).' · '.$job->filename,
         ], $path)) {
+            $member->increment('delivered');
             Activity::change($this->id, ['delivery' => 'uploaded']);
 
             return;
@@ -44,15 +59,18 @@ final class DeliverTelegram implements ShouldBeEncrypted, ShouldQueue
 
         $origin = rtrim((string) config('app.url'), '/');
         $message = $oversize ? 'This download exceeds the bot upload limit.' : 'The file could not be uploaded to Telegram.';
-        if (! str_starts_with($origin, 'https://') || $job->expires_at->isPast()) {
-            $bot->say($this->chat, $message.' Try a lower quality or the web downloader.');
+        if (! $bot->settings->allow_links || ! str_starts_with($origin, 'https://') || $job->expires_at->isPast()) {
+            $bot->say($chat, $message.' Try a lower quality or the web downloader.');
             Activity::change($this->id, ['delivery' => 'failed']);
 
             return;
         }
         $path = URL::temporarySignedRoute('media.file', min(now()->addMinutes(5), $job->expires_at), ['id' => $job->id], absolute: false);
-        $sent = $bot->say($this->chat, $message.' Use this private link within 5 minutes. Anyone with the link can download the file.',
+        $sent = $bot->say($chat, $message.' Use this private link within 5 minutes. Anyone with the link can download the file.',
             [[['text' => 'Download file', 'url' => $origin.$path]]]);
+        if ($sent) {
+            $member->increment('delivered');
+        }
         Activity::change($this->id, ['delivery' => $sent ? 'link' : 'failed']);
     }
 }

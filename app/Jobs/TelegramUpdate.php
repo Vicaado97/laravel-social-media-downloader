@@ -7,6 +7,8 @@ use App\Media\MediaError;
 use App\Media\Platforms;
 use App\Media\Resolver;
 use App\Media\StartDownload;
+use App\Models\TelegramMember;
+use App\Telegram\Access;
 use App\Telegram\Bot;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -24,16 +26,21 @@ final class TelegramUpdate implements ShouldBeEncrypted, ShouldQueue
 
     public int $timeout = 80;
 
-    public function __construct(private string $chat, private string $text, private bool $callback) {}
+    private string $chat;
+
+    public function __construct(private int $memberId, private string $text, private bool $callback) {}
 
     public function handle(Bot $bot, Platforms $platforms, Resolver $resolver, StartDownload $start): void
     {
-        if (! $bot->configured()) {
+        $member = TelegramMember::find($this->memberId);
+        if (! $member || ! $bot->active() || $bot->id() !== $member->bot_id) {
             return;
         }
+        $this->chat = $member->chat_id;
         try {
+            Access::check($bot, $member);
             if (! $this->callback) {
-                $this->offer($bot, $platforms);
+                $this->offer($bot, $platforms, $member);
 
                 return;
             }
@@ -53,11 +60,13 @@ final class TelegramUpdate implements ShouldBeEncrypted, ShouldQueue
 
                 return;
             }
-            $client = Client::temporary('telegram', $this->chat);
+            $url = Crypt::decryptString($encrypted);
+            Access::reserve($this->memberId, $platforms->parse($url)->platform);
+            $client = Client::temporary('telegram', $member->identity);
             $bot->say($this->chat, 'Checking the post and preparing your files…');
-            $source = $resolver->resolve($client, Crypt::decryptString($encrypted), $parts[2], 'prefer_clean');
+            $source = $resolver->resolve($client, $url, $parts[2], 'prefer_clean');
             $count = count($source->items);
-            $start->create($client, $source, range(1, $count), $count > 1 ? 'zip' : 'file', chat: $this->chat, quality: $parts[2]);
+            $start->create($client, $source, range(1, $count), $count > 1 ? 'zip' : 'file', member: $member, quality: $parts[2]);
         } catch (MediaError $error) {
             $bot->say($this->chat, $error->getMessage());
         } catch (Throwable) {
@@ -65,15 +74,16 @@ final class TelegramUpdate implements ShouldBeEncrypted, ShouldQueue
         }
     }
 
-    private function offer(Bot $bot, Platforms $platforms): void
+    private function offer(Bot $bot, Platforms $platforms, TelegramMember $member): void
     {
         if (str_starts_with($this->text, '/')) {
-            $bot->say($this->chat, 'Send one public post link you have permission to download. I’ll identify the platform and ask you to confirm before downloading.');
+            $bot->say($this->chat, $bot->settings->greeting());
 
             return;
         }
         // Parsing is offline. Never contact a provider until the user confirms.
         $source = $platforms->parse($this->text);
+        Access::check($bot, $member, $source->platform);
         $nonce = Str::random(24);
         Cache::put($this->key($nonce), Crypt::encryptString($source->url), 300);
         $name = match ($source->platform) {
@@ -93,6 +103,6 @@ final class TelegramUpdate implements ShouldBeEncrypted, ShouldQueue
 
     private function key(string $nonce): string
     {
-        return 'telegram:choice:'.hash_hmac('sha256', $this->chat.':'.$nonce, config('app.key'));
+        return 'telegram:choice:'.hash_hmac('sha256', $this->memberId.':'.$nonce, config('app.key'));
     }
 }

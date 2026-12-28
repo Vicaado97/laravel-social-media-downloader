@@ -8,6 +8,7 @@ use App\Media\MediaFiles;
 use App\Media\VideoQuality;
 use App\Models\Download;
 use App\Models\Resolution;
+use App\Telegram\Access;
 use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -39,6 +40,7 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
         $disk = Storage::disk('local');
         $saved = false;
         try {
+            Access::checkDownload($download);
             $source = Resolution::where('user_id', $download->user_id)->find($download->resolution_id);
             if (! $source || $source->expires_at->isPast()) {
                 throw new MediaError('SOURCE_EXPIRED', 'Resolve the post again before downloading.', 410);

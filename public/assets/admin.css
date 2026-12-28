@@ -94,3 +94,9 @@ td:first-child{font-weight:500}
     .metric .badge{width:26px;height:26px;flex:none}
     select{font-size:11px;padding-inline:7px}
 }
+
+.mobile-admin{display:none}
+@media(min-width:801px) and (max-width:1000px){aside nav a{padding-inline:7px;gap:5px}aside nav a[target]{display:none}}
+@media(max-width:800px){.mobile-admin{display:inline-flex;align-items:center;gap:6px;color:var(--blue);font-size:12px;font-weight:500;margin-left:auto;margin-right:10px}
+aside .brand{font-size:21px}aside button{font-size:12px;gap:5px;padding-inline:5px}}
+@media(max-width:400px){.mobile-admin .icon,aside button .icon{display:none}.mobile-admin{margin-right:12px}}

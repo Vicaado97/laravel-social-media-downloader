@@ -78,6 +78,7 @@ Artisan::command('media:original {client} {url} {files?*} {--confirm-clean} {--r
 Artisan::command('media:prune', function () {
     $disk = Storage::disk('local');
     Cache::put('monitor:schedule', now()->timestamp, 720);
+    DB::table('telegram_changes')->where('created_at', '<', now()->subDays(90))->delete();
     DB::table('media_activity')->where('created_at', '<', now()->subDays(30))->delete();
     User::where(fn ($q) => $q->where('name', 'like', 'web:%')->orWhere('name', 'like', 'telegram:%'))
         ->where('updated_at', '<', now()->subDay())
@@ -176,10 +177,7 @@ Artisan::command('telegram:webhook {--remove : Stop receiving updates}', functio
 
         return 1;
     }
-    $ok = $this->option('remove') ? $bot->request('deleteWebhook', []) : $bot->request('setWebhook', [
-        'url' => $origin.'/api/telegram/webhook', 'secret_token' => config('telegram.secret'),
-        'allowed_updates' => ['message', 'callback_query'],
-    ]);
+    $ok = $this->option('remove') ? $bot->request('deleteWebhook', []) : $bot->register();
     if (! $ok) {
         $this->error('Telegram rejected the request or is unreachable. Check the bot configuration and HTTPS endpoint.');
 

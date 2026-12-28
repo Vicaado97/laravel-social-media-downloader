@@ -8,6 +8,7 @@ use App\Media\StartDownload;
 use App\Media\VideoQuality;
 use App\Models\Download;
 use App\Models\Resolution;
+use App\Telegram\Access;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -101,6 +102,7 @@ final class DownloadController
         if ($download->expires_at->isPast()) {
             throw new MediaError('DOWNLOAD_EXPIRED', 'The download has expired.', 410);
         }
+        Access::checkDownload($download, link: true);
         $path = Storage::disk('local')->path($download->directory().'/'.$download->filename);
         abort_unless(is_file($path), 404);
         $file = response()->download($path, $download->filename, [

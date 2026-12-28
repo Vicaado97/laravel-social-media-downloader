@@ -99,7 +99,7 @@ final class AdminController
             'services' => [
                 'Cobalt' => $service, 'Queue worker' => config('queue.default') === 'sync' ? 'Synchronous' : (Cache::has('monitor:worker') ? 'Online' : 'No heartbeat'),
                 'Scheduler' => Cache::has('monitor:schedule') ? 'Recent run' : 'No recent run',
-                'Telegram' => $bot->configured() ? 'Configured' : 'Not set up',
+                'Telegram' => $bot->configured() ? ($bot->active() ? 'Configured' : 'Paused') : 'Not set up',
                 'Private storage' => is_writable($disk) ? 'Writable' : 'Unavailable',
             ],
             'backlog' => $backlog, 'free_bytes' => is_dir($disk) ? disk_free_space($disk) : null,

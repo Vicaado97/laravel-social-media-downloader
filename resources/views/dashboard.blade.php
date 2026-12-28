@@ -6,20 +6,7 @@
 <script src="/assets/admin.js" defer></script>
 @endpush
 @section('content')
-<aside>
-    <x-brand/>
-    <nav aria-label="Dashboard sections">
-        <a href="#overview" class="active"><x-icon name="layout-dashboard"/>Overview</a>
-        <a href="#activity"><x-icon name="activity"/>Activity</a>
-        <a href="#services"><x-icon name="server"/>Services</a>
-        <a href="/" target="_blank" rel="noopener"><x-icon name="arrow-up-right"/>Downloader</a>
-    </nav>
-    <form method="post" action="{{ route('admin.logout') }}">
-        @csrf
-        <div class="identity"><strong>Administrator</strong><span>{{ $email }}</span></div>
-        <button aria-label="Sign out"><x-icon name="log-out"/> Sign out</button>
-    </form>
-</aside>
+@include('admin-sidebar')
 <main id="overview">
     <header>
         <div><div class="eyebrow">Operations</div><h1>System overview</h1></div>

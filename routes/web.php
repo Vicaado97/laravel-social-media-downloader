@@ -3,6 +3,7 @@
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\DownloadController;
 use App\Http\Controllers\MediaController;
+use App\Http\Controllers\TelegramAdminController;
 use App\Http\Middleware\BrowserClient;
 use App\Http\Middleware\OperatorSession;
 use App\Media\Platforms;
@@ -30,7 +31,12 @@ Route::prefix('admin')->name('admin.')->group(function () {
     Route::post('login', [AdminController::class, 'login'])->middleware('throttle:admin-login');
     Route::middleware(OperatorSession::class)->group(function () {
         Route::get('/', [AdminController::class, 'dashboard'])->name('overview');
-        Route::get('stats', [AdminController::class, 'stats'])->middleware('throttle:30,1');
+        Route::get('stats', [AdminController::class, 'stats'])->middleware('throttle:30,1,admin-stats');
+        Route::get('telegram/{section?}', [TelegramAdminController::class, 'index'])
+            ->whereIn('section', ['settings', 'platforms', 'users'])->name('telegram');
+        Route::post('telegram/connection', [TelegramAdminController::class, 'connection'])->middleware('throttle:6,1,telegram-connect');
+        Route::post('telegram/settings', [TelegramAdminController::class, 'update'])->middleware('throttle:90,1,telegram-edit');
+        Route::post('telegram/users/{id}', [TelegramAdminController::class, 'member'])->whereNumber('id')->middleware('throttle:90,1,telegram-edit');
         Route::post('logout', [AdminController::class, 'logout'])->name('logout');
     });
 });

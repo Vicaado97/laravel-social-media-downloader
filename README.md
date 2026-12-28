@@ -78,30 +78,20 @@ Open [the dashboard](http://127.0.0.1:8000/admin). There is no public registrati
 
 ## Telegram bot
 
-1. Create a bot with [BotFather](https://t.me/BotFather) using `/newbot`. Store its token only on the server. A dedicated bot avoids replacing another integration's webhook.
-2. Serve this application at a public HTTPS origin. Generate a separate random webhook secret with `php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"`. Set these values in the server environment or private `.env`.
+On a deployed site, sign in and go to **Admin → Telegram → Bot settings**. Paste the token from [BotFather](https://t.me/BotFather) and click **Connect bot**. Droply checks the bot identity, detects the username, creates the webhook secret and registers the callback. Use **Test connection** to check the configuration. These checks do not send a chat message.
 
-```dotenv
-APP_URL=https://your-domain.example
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_BOT_USERNAME=
-TELEGRAM_WEBHOOK_SECRET=
-TELEGRAM_UPLOAD_BYTES=50000000
-```
+- The web server needs a public HTTPS `APP_URL` and a working queue. Serve `/api/telegram/webhook` with its `X-Telegram-Bot-Api-Secret-Token` header intact. Use a shared persistent cache and the same application key across processes. Never include bot credentials in an issue, URL, log or Git commit.
+- **Bot settings** supports pause, resume, test, webhook repair, same-bot token replacement, disconnect, custom welcome text, new-user approval, daily limits, upload size and optional fallback links. Connection details are encrypted in the database using `APP_KEY`. Existing environment credentials still work until an admin connection takes over. Disconnecting never reactivates old environment credentials. Droply refuses to replace an unrelated webhook.
+- **Platforms** switches affect Telegram only. Disable any source or toggle them all. Allowing a source does not configure a missing provider. Existing website and API behavior stays independent.
+- **Users** lists people who message the connected bot privately after this upgrade. Search by name, username or exact Telegram ID. Approve, block, unblock or choose **Manage** to change personal limits and source restrictions. Turning off a platform for everyone takes priority. A blank individual limit inherits the default, while 0 means unlimited. Each confirmation counts once, including failed provider lookups. Limits reset at midnight UTC.
+- Settings are read on each request and queue job. Access is checked again on confirmation, preparation, delivery and signed-link redemption. Already delivered chat files cannot be recalled. An in-flight transfer may already be underway. Pausing or blocking prevents further access while the restriction remains in effect.
+- The directory stores Telegram profiles, encrypted chat IDs, counters, timestamps and restrictions to enforce access. It does not retrieve earlier chat history. These records persist until removed from the database. The separate admin change log is pruned after 90 days. Restrict dashboard access to trusted operators and redact search parameters from server logs.
 
-3. Enter the username without the @ sign. Allow HTTPS POST requests to `/api/telegram/webhook` and preserve the `X-Telegram-Bot-Api-Secret-Token` header. Keep a durable shared cache and an asynchronous queue. Run these commands on the deployed server.
+To test, send `/start` privately, then send an authorized HTTPS post link. Confirm the platform and choose a video quality. The bot sends the file or an ordered ZIP. The hosted upload cap is 50,000,000 bytes, configurable downward. When enabled, oversized exports or failed uploads can receive a private five-minute link. Document uploads and temporary links both count as deliveries.
 
-```sh
-php artisan config:clear
-php artisan queue:restart
-php artisan telegram:webhook
-php artisan telegram:check
-```
+For upgrades, drain previously queued Telegram jobs before switching code. Apply migrations, clear stale configuration and restart workers once. Later settings changes require no restart. Environment-only deployments may still set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` (32–256 letters, digits, hyphens or underscores) and `TELEGRAM_UPLOAD_BYTES`. CLI tools include `php artisan telegram:check`, `php artisan telegram:webhook` and `php artisan telegram:webhook --remove`. Use the admin disconnect action for a managed bot.
 
-4. Send `/start` to the bot privately, then send one authorized HTTPS post link per message. Confirm the detected platform with **Best** or a resolution button. Video quality applies to videos only. Cancel, duplicate, expired and cross-chat selections cannot trigger a second job. Choices expire after five minutes.
-5. Check the chat for an uploaded file or ordered gallery ZIP and the dashboard for the delivery outcome. The hosted Bot API has a 50 MB document limit. This integration conservatively caps uploads at 50,000,000 bytes, configurable downward. Larger files and failed uploads receive a short-lived HTTPS link when available. Keep these links private. A bot cannot initiate a conversation with a user who has not contacted it.
-
-Use `php artisan telegram:webhook --remove` to stop updates before retiring the bot. Clear its environment values and restart workers. Consult the official [webhook setup](https://core.telegram.org/bots/api#setwebhook), [callback acknowledgement](https://core.telegram.org/bots/api#answercallbackquery) and [document upload](https://core.telegram.org/bots/api#senddocument) references.
+Official references include [webhook registration](https://core.telegram.org/bots/api#setwebhook), [callback acknowledgements](https://core.telegram.org/bots/api#answercallbackquery) and [file uploads](https://core.telegram.org/bots/api#senddocument).
 
 ## Verify a full download
 
@@ -214,7 +204,7 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | Check | Observed result |
 | --- | --- |
 | Fresh setup | Laravel 13.49, PHP 8.4, SQLite migrations, database queue and real HTTP client |
-| Automated suite | 60 tests, 404 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
+| Automated suite | 70 tests, 575 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
 | Real file transfer | Wikimedia JPEG, 9,022 bytes, and WebM, 9,500,335 bytes |
 | Real social gallery | Bluesky post through Cobalt 11.7.1, four WebP items in a checked ZIP |
 | Web browser | Chromium desktop and mobile layouts. Saved a real JPEG, selected only images 2 and 4 from a live Bluesky gallery and verified both ZIP entries, then downloaded a 640 × 360 MP4 using the 360p control. |

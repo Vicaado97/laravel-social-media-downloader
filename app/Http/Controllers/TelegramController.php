@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\TelegramUpdate;
+use App\Models\TelegramMember;
 use App\Telegram\Bot;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -15,7 +16,7 @@ final class TelegramController
     public function __invoke(Request $request, Bot $bot): Response
     {
         abort_unless($bot->configured(), 404);
-        abort_unless(hash_equals(config('telegram.secret'), (string) $request->header('X-Telegram-Bot-Api-Secret-Token')), 403);
+        abort_unless(hash_equals($bot->secret(), (string) $request->header('X-Telegram-Bot-Api-Secret-Token')), 403);
         abort_if(strlen($request->getContent()) > 65536, 413);
         $update = $request->json()->all();
         $callback = $update['callback_query'] ?? null;
@@ -33,7 +34,10 @@ final class TelegramController
         // independent of the queue's current backlog.
         $ack = $callbackId ? response()->json(['method' => 'answerCallbackQuery', 'callback_query_id' => $callbackId])
             : response()->noContent();
-        $key = 'telegram:update:'.$update['update_id'];
+        if (! $bot->active()) {
+            return $ack;
+        }
+        $key = 'telegram:update:'.$bot->id().':'.$update['update_id'];
         if (! Cache::add($key, true, now()->addDay())) {
             return $ack;
         }
@@ -44,7 +48,9 @@ final class TelegramController
                 return $ack;
             }
             RateLimiter::hit($rate);
-            TelegramUpdate::dispatch((string) $chat, trim($text), $callbackId !== null);
+            $sender = $callback['from'] ?? $message['from'];
+            $member = TelegramMember::observeChat($bot, (string) $chat, $sender);
+            TelegramUpdate::dispatch($member->id, trim($text), $callbackId !== null);
         } catch (Throwable) {
             Cache::forget($key);
             abort(503);

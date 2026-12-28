@@ -54,7 +54,7 @@ function render(data) {
         const state = el('td');
         state.append(el('span',cap(job.status),'tag ' + job.status));
         const issue = job.failure ? cap(job.failure.toLowerCase().replaceAll('_', ' ')) :
-            ({uploaded:'Sent to Telegram',link:'Link sent',failed:'Delivery failed'}[job.delivery] || '—');
+            ({uploaded:'Sent to Telegram',link:'Link sent',failed:'Delivery failed',blocked:'Restricted'}[job.delivery] || '—');
         row.append(el('td', platform(job.platform)), el('td', job.channel === 'api' ? 'API' : cap(job.channel)), state,
             el('td', job.bytes ? bytes(job.bytes) : '—'), el('td', issue), el('td', job.created_at.slice(5,16)));
         byId('recent').append(row);
@@ -90,7 +90,7 @@ async function refresh() {
 }
 for (const select of document.querySelectorAll('select')) select.onchange = refresh;
 byId('refresh').onclick = refresh;
-const navigation = document.querySelectorAll('nav a[href^="#"]');
+const navigation = document.querySelectorAll('nav a[href^="/admin#"]');
 function highlight() {
     for (const link of navigation) link.classList.toggle('active', link.hash === (location.hash || '#overview'));
 }
