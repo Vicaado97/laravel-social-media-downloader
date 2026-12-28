@@ -3,7 +3,7 @@
 @section('body','dashboard')
 @push('head')
 <link rel="stylesheet" href="/assets/admin.css">
-<script src="/assets/admin.js" defer></script>
+<script src="/assets/admin.js?v=2" defer></script>
 @endpush
 @section('content')
 @include('admin-sidebar')
@@ -18,7 +18,7 @@
     </header>
     <div class="sync" role="status" id="updated">Loading dashboard…</div>
     <div class="metrics">
-        @foreach([['requests','Requests','chart-column'],['completed','Files prepared','circle-check'],['failed','Failed requests','triangle-alert'],['bytes','Data prepared','hard-drive']] as [$id,$title,$icon])
+        @foreach([['requests','Requests','chart-column'],['completed','Jobs completed','circle-check'],['failed','Failed requests','triangle-alert'],['bytes','Data prepared','hard-drive']] as [$id,$title,$icon])
         <div class="panel metric"><div><span class="badge"><x-icon :name="$icon"/></span>{{ $title }}</div><strong id="{{ $id }}">—</strong></div>
         @endforeach
     </div>

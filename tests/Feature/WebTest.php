@@ -35,6 +35,7 @@ class WebTest extends TestCase
     {
         config(['telegram.token' => '123:credential-should-never-be-shown', 'telegram.secret' => str_repeat('b', 40), 'telegram.username' => 'droply_test_bot']);
         $this->get('/')->assertOk()->assertSee('Social media')->assertSee('2160p')->assertSee('Telegram')
+            ->assertSee('Individual files')->assertSee('ZIP archive')->assertSee('role="progressbar"', false)
             ->assertSee('https://t.me/droply_test_bot')->assertDontSee('credential-should-never-be-shown');
         $this->postJson('/web/resolve', ['url' => self::IMAGE])->assertUnprocessable();
         $this->postJson('/web/resolve', ['url' => 'https://example.test/bad.jpg', 'rights_confirmed' => true])

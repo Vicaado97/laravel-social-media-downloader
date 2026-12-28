@@ -18,8 +18,8 @@ final class StartDownload
         if ($source->user_id !== $client->id || $source->expires_at->isPast()) {
             throw new MediaError('RESOLUTION_EXPIRED', 'Resolve the post again.', 410);
         }
-        if (! $positions || min($positions) < 1 || max($positions) > count($source->items) || ($format === 'file' && count($positions) !== 1)) {
-            throw new MediaError('INVALID_SELECTION', 'Choose valid positions and use ZIP for multiple items.');
+        if (! in_array($format, ['file', 'files', 'zip'], true) || ! $positions || min($positions) < 1 || max($positions) > count($source->items) || ($format === 'file' && count($positions) !== 1)) {
+            throw new MediaError('INVALID_SELECTION', 'Choose valid positions and select individual files or ZIP for multiple items.');
         }
 
         $identity = ['user_id' => $client->id, 'idempotency_key' => $key];

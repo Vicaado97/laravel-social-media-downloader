@@ -104,6 +104,47 @@ final class DownloadTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_separate_gallery_files_are_ordered_individually_signed_and_revocable(): void
+    {
+        $video = Storage::disk('local')->path('sample.mp4');
+        (new Process(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=size=64x48:duration=0.2', '-an', '-c:v', 'mpeg4', '-y', $video]))->mustRun();
+        $root = self::ORIGIN.'/tunnel?id=';
+        Http::fake([
+            self::ORIGIN.'/' => Http::response(['status' => 'picker', 'picker' => [
+                ['type' => 'photo', 'url' => $root.'A'], ['type' => 'photo', 'url' => $root.'B'], ['type' => 'video', 'url' => $root.'C'],
+            ]]),
+            $root.'A' => Http::response($this->png()), $root.'C' => Http::response(file_get_contents($video)),
+        ]);
+        $body = ['resolution_id' => $this->resolve(self::POST)['id'], 'positions' => [3, 1], 'format' => 'files'];
+        $headers = ['Idempotency-Key' => 'gallery-files'];
+        $result = $this->postJson('/api/v1/downloads', $body, $headers)->assertAccepted()
+            ->assertJsonPath('data.status', 'completed')->assertJsonPath('data.format', 'files')
+            ->assertJsonPath('data.filename', null)->assertJsonPath('data.file_url', null)
+            ->assertJsonCount(2, 'data.files')->json('data');
+        $this->assertSame([1, 3], array_column($result['files'], 'position'));
+        $this->assertSame(['instagram-001.png', 'instagram-003.mp4'], array_column($result['files'], 'filename'));
+        $this->assertSame(strlen($this->png()) + filesize($video), $result['bytes']);
+        foreach ($result['files'] as $index => $item) {
+            $file = $this->get($item['file_url'])->assertOk()->assertDownload($item['filename']);
+            $this->assertSame($index ? file_get_contents($video) : $this->png(), file_get_contents($file->baseResponse->getFile()->getPathname()));
+        }
+        $id = $result['id'];
+        $link = $result['files'][0]['file_url'];
+        $this->get(str_replace('item=1', 'item=3', $link))->assertForbidden();
+        $this->get(Download::find($id)->signedUrl(2))->assertNotFound();
+        $this->get(Download::find($id)->signedUrl())->assertNotFound();
+        $this->postJson('/api/v1/downloads', $body, $headers)->assertOk()->assertJsonPath('data.id', $id);
+        $this->postJson('/api/v1/downloads', ['format' => 'zip'] + $body, $headers)->assertConflict();
+        Http::assertSentCount(3);
+        $this->travel(6)->minutes();
+        $this->get($link)->assertForbidden();
+        $refreshed = $this->getJson('/api/v1/downloads/'.$id)->assertOk()->json('data.files.0.file_url');
+        $this->get($refreshed)->assertDownload('instagram-001.png');
+        $this->deleteJson('/api/v1/downloads/'.$id)->assertNoContent();
+        $this->get($refreshed)->assertNotFound();
+        Storage::disk('local')->assertMissing('downloads/'.$id);
+    }
+
     public function test_idempotency_and_cancel_before_worker_starts(): void
     {
         Queue::fake();

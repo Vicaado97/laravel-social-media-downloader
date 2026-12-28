@@ -1,6 +1,6 @@
 # Droply · Laravel Social Media Downloader
 
-Laravel 13 website, API, Telegram bot and monitoring dashboard for authorized image, video, GIF and mixed gallery downloads. Resolve a link, choose items, then download one file or an ordered ZIP. The server adds no branding. It can prefer a clean source, reject unconfirmed ones or use the source variant.
+Laravel 13 website, API, Telegram bot and monitoring dashboard for authorized image, video, GIF and mixed gallery downloads. Resolve a link, choose items, then save individual files or an ordered ZIP. The server adds no branding. It can prefer a clean source, reject unconfirmed ones or use the source variant.
 
 **Self-hosted downloads** — Instagram and TikTok profiles run in Laravel with no scraping service, API key or paid credits. Your server contacts the social networks and their file hosts directly. The included Docker Compose configuration can run Cobalt locally for additional sources. Telegram needs its own bot token only if you enable the bot.
 
@@ -63,6 +63,19 @@ php artisan test
 
 Start the server, worker and scheduler as shown above. Run production workers under a process supervisor. A frontend and a busy queue must share the same database, cache, key and private storage. Use HTTPS, `APP_DEBUG=false` and secure cookies in production.
 
+### Choose a delivery format
+
+A single item downloads directly. For a gallery, select one or more items. With multiple items, choose **Individual files** for a separate button per item or **ZIP archive** to save the selection together. Profiles offer the same choice after you select the media type. The website starts with individual files selected. A refresh button renews expired links while the job is still available.
+
+The website shows elapsed time while checking a link, waiting for a worker and preparing files. For multiple items, the percentage tracks files prepared once the total is known. A moving bar covers discovery, individual transfers and ZIP finalization. Browser download controls report the final transfer to your device. Reduced-motion preferences disable the decorative animations.
+
+For an existing installation, apply the new database migration and restart long-running workers when deploying this version.
+
+```sh
+php artisan migrate --force
+php artisan queue:restart
+```
+
 ## Admin dashboard
 
 Create the first administrator with a hidden password prompt. Replace the example address with your own.
@@ -89,7 +102,7 @@ On a deployed site, sign in and go to **Admin → Telegram → Bot settings**. P
 - Settings are read on each request and queue job. Access is checked again on confirmation, preparation, delivery and signed-link redemption. Already delivered chat files cannot be recalled. An in-flight transfer may already be underway. Pausing or blocking prevents further access while the restriction remains in effect.
 - The directory stores Telegram profiles, encrypted chat IDs, counters, timestamps and restrictions to enforce access. It does not retrieve earlier chat history. These records persist until removed from the database. The separate admin change log is pruned after 90 days. Restrict dashboard access to trusted operators and redact search parameters from server logs.
 
-To test, send `/start` privately, then send an authorized HTTPS post link. Confirm the platform and choose a video quality. The bot sends the file or an ordered ZIP. The hosted upload cap is 50,000,000 bytes, configurable downward. When enabled, oversized exports or failed uploads can receive a private five-minute link. Document uploads and temporary links both count as deliveries.
+To test, send `/start` privately, then send an authorized HTTPS post link. Confirm the platform and choose a video quality. Single posts with one item arrive directly. For galleries or profiles, choose **Individual files** or **ZIP archive**. Each individual file arrives as a separate document. The gallery lookup uses one request, even when you choose several files. The hosted upload cap is 50,000,000 bytes, configurable downward. When enabled, oversized exports or failed uploads can receive a private five-minute link. Document uploads and temporary links both count as deliveries.
 
 For upgrades, drain previously queued Telegram jobs before switching code. Apply migrations, clear stale configuration and restart workers once. Later settings changes require no restart. Environment-only deployments may still set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` (32–256 letters, digits, hyphens or underscores) and `TELEGRAM_UPLOAD_BYTES`. CLI tools include `php artisan telegram:check`, `php artisan telegram:webhook` and `php artisan telegram:webhook --remove`. Use the admin disconnect action for a managed bot.
 
@@ -97,7 +110,7 @@ Official references include [webhook registration](https://core.telegram.org/bot
 
 ## Profile downloads
 
-Paste an Instagram profile URL such as `https://www.instagram.com/example/` or a TikTok profile URL such as `https://www.tiktok.com/@example`. Confirm permission and choose **Photos**, **Videos** or **Both**. The website shows progress and numbered ZIP parts, with up to 15 files per part. In Telegram, the bot checks the user's access and the platform switch before processing a request. Each confirmed profile counts as one request toward that user's daily limit.
+Paste an Instagram profile URL such as `https://www.instagram.com/example/` or a TikTok profile URL such as `https://www.tiktok.com/@example`. Confirm permission and choose **Photos**, **Videos** or **All media**. Choose individual files or ZIP archives, then select **Prepare download**. The website shows progress and the files available so far. Each batch contains up to 15 files. In Telegram, the bot checks the user's access and the platform switch before processing a request. Each confirmed profile counts as one request toward that user's daily limit.
 
 1. In **Admin → Profiles**, enable Website, Authenticated API or Telegram and click **Save settings**. The channels start off. A website switch enables requests from public visitors.
 2. Set **Pages per profile** (default 5, maximum 100) and **Pages per day** (default 10 across channels, resets at midnight UTC). These protect your server's storage and processing capacity. One page can require several requests to the social network. Each attempted page counts even if the network declines it.
@@ -105,19 +118,20 @@ Paste an Instagram profile URL such as `https://www.instagram.com/example/` or a
 
 Laravel reads Instagram's public profile preview and requests older posts when available. Instagram frequently shares only recent posts. TikTok's public profile supplies an identifier for the post listing. The worker follows each next page, stops on repeated cursors and removes duplicate post IDs. No additional Python tools or Cobalt process are required for profile links.
 
-Use only public posts you own or have permission to save. Private content, restricted downloads and unavailable videos are skipped. A single expired image does not discard other files in the same ZIP. Partial results include the available archives and show which limits or failures affected the export. Even a completed scan only covers the media the network made available.
+Use only public posts you own or have permission to save. Private content, restricted downloads and unavailable videos are skipped. A single expired image does not discard other files in the same batch. Partial results include the available files or archives and show which limits or failures affected the export. Even a completed scan only covers the media the network made available.
 
-To start a scan with the API, send a JSON body to `POST /api/v1/profiles`. Use `photos`, `videos` or `both`. Optional `quality` and `watermark` follow the single-post settings.
+To start a scan with the API, send a JSON body to `POST /api/v1/profiles`. Use `photos`, `videos` or `both`. Use `format: "files"` for individual downloads or `format: "zip"` for archives. Omitting `format` preserves ZIP delivery for API clients. Optional `quality` and `watermark` follow the single-post settings.
 
 ```json
 {
   "url": "https://www.instagram.com/example/",
   "selection": "both",
+  "format": "files",
   "rights_confirmed": true
 }
 ```
 
-Poll `GET /api/v1/profiles/{id}` with the same token. Use each ready part's signed `file_url` as returned. A result can be `processing`, `completed`, `partial` or `failed`. Check `note`, `skipped_posts`, `skipped_files` and the part errors. Use `DELETE /api/v1/profiles/{id}` to stop further pages and remove the export. Page attempts already made still count toward the daily limit.
+Poll `GET /api/v1/profiles/{id}` with the same token. With individual delivery, read `data.parts[].files[].file_url`. ZIP archives use `data.parts[].file_url`. A result can be `processing`, `completed`, `partial` or `failed`. While `scanning` is true, more parts can appear. Each part reports `processed` and `total` item counts. Check `note`, `skipped_posts`, `skipped_files` and the part errors. Use `DELETE /api/v1/profiles/{id}` to stop further pages and remove the export. Page attempts already made still count toward the daily limit.
 
 ## Verify a full download
 
@@ -152,10 +166,10 @@ Use `Accept: application/json` and `Authorization: Bearer <token>` for every ope
 | GET `/api/v1/platforms` | Configured provider flags, potential media types and limits. Call the doctor for a connectivity check. |
 | POST `/api/v1/resolve` | 201 with a resolution ID, platform, provider, expiry and one-based item positions. |
 | POST `/api/v1/downloads` | 202 with a new job ID. A matching replay of an optional `Idempotency-Key` returns the existing job with 200. |
-| GET `/api/v1/downloads/{id}` | Job state, processed and total items, error or signed file URL. Poll at the suggested `Retry-After` interval. |
+| GET `/api/v1/downloads/{id}` | Job state, processed and total items, error or signed file URLs. Poll at the suggested `Retry-After` interval. |
 | DELETE `/api/v1/downloads/{id}` | 204. Cancel pending work or remove an export and invalidate further file requests. |
 | POST `/api/v1/profiles` | 202 with a scan ID for an authorized Instagram or TikTok profile. |
-| GET `/api/v1/profiles/{id}` | Progress and numbered ZIP parts. |
+| GET `/api/v1/profiles/{id}` | Progress and per-file links or numbered ZIP parts. |
 | DELETE `/api/v1/profiles/{id}` | 204. Cancel scanning and remove the parts. |
 | GET `/api/v1/downloads/{id}/file` | Pass the returned signed query exactly. No bearer token is needed. Anyone holding a valid URL can access the file until expiry or deletion. |
 
@@ -176,7 +190,7 @@ Only confirm rights for media you own or are allowed to download. A public link 
 
 ### 2. Create a download
 
-Substitute the **resolution** ID from the previous response. Omit `positions` to select every item. For multiple positions, the server sorts them in post order and defaults to ZIP. For one position the default is a single file.
+Substitute the **resolution** ID from the previous response. Omit `positions` to select every item. For multiple positions, the server sorts them in post order and defaults to ZIP. For one position the default is a single file. Set `"format": "files"` for separate links in `data.files[]`. Each entry includes `position`, `filename`, `bytes` and `file_url`. The job-level `file_url` and `filename` are null in this mode.
 
 ```json
 {
@@ -190,7 +204,7 @@ Use a fresh `Idempotency-Key` header for a new request. Reuse the same key and p
 
 ### 3. Poll and save
 
-Poll using the **download** ID from step 2. The job moves from `queued` to `processing` and then to `completed` or `failed`. An HTTP 200 on the polling endpoint may describe a failed job. Inspect `data.status` and `data.error`. On completion, join `data.file_url` to the API origin. The path already contains `/api/v1`. Poll again for a new signed URL while the export remains available.
+Poll using the **download** ID from step 2. The job moves from `queued` to `processing` and then to `completed` or `failed`. An HTTP 200 on the polling endpoint may describe a failed job. Inspect `data.status` and `data.error`. On completion, join `data.file_url` or each `data.files[].file_url` to the API origin. The path already contains `/api/v1`. Poll again for a new signed URL while the export remains available.
 
 ## Media sources
 
@@ -233,15 +247,16 @@ These results describe the development checks on 27–28 December 2026. Third-pa
 | Check | Observed result |
 | --- | --- |
 | Fresh setup | Laravel 13.49, PHP 8.4, SQLite migrations, database queue and real HTTP client |
-| Automated suite | 83 tests, 686 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
+| Automated suite | 90 tests, 827 assertions. Includes 30 URL matching cases, session isolation, account controls, quality conversion and mocked provider responses. |
 | Real file transfer | Wikimedia JPEG, 9,022 bytes, and WebM, 9,500,335 bytes |
 | Real social gallery | Bluesky post through Cobalt 11.7.1, four WebP items in a checked ZIP |
 | Web browser | Chromium desktop and mobile layouts. Saved a real JPEG, selected only images 2 and 4 from a live Bluesky gallery and verified both ZIP entries, then downloaded a 640 × 360 MP4 using the 360p control. |
 | Dashboard | Signed in with a temporary test account, checked the live charts and services, changed filters and confirmed logout blocked further access. |
-| Telegram | Simulated Bot API responses with real Laravel queue, ZIP, upload request and signed link checks. No live bot credentials or registered public webhook were used. |
+| Telegram | Simulated Bot API responses with real Laravel queue, delivery choice, per-file and ZIP upload requests, signed links and replay protection. No live bot credentials or registered public webhook were used. |
 | Facebook | A Reel and a watch link resolved as videos. No media transfer verified on these examples. |
 | Instagram | The native reader resolved a standalone image. A live public profile shared six recent posts. Three photos passed ZIP verification, two video links resolved and one video was restricted. Instagram did not expose older posts. |
 | TikTok | The native reader listed 78 distinct posts across six pages on the tested profile. A single video and a four-image post resolved. Two pages of photos produced ZIPs of 11 and 5 images. |
+| Individual downloads | In Chromium, downloaded photos 2 and 4 from a live TikTok gallery, all four items in a ZIP, and four separate WebP files from Bluesky. One-page profile tests verified both formats with 3 Instagram photos and 11 TikTok photos. |
 | Profile exports | Verified three real ZIPs via the HTTP API, database worker and signed links with local Cobalt disabled. Used silent video fixtures for conversion and mixed-gallery tests. Checked channel settings, picker and ZIP transfer in desktop and mobile Chromium. |
 
 ## Operations

@@ -6,7 +6,7 @@ const modal = $('result');
 const input = $('url');
 const hamburger = document.querySelector('.hamburger');
 const token = document.querySelector('meta[name="csrf-token"]').content;
-let generation = 0, timer, resolution, download, requestKey;
+let generation = 0, timer, resolution, download, requestKey, profileId;
 
 function menu(open) {
     $('menu').classList.toggle('open', open);
@@ -113,16 +113,47 @@ async function api(path, method = 'GET', data, key) {
     return body.data;
 }
 
-function stage(title, detail, mode = 'busy') {
-    for (const id of ['profile-picker','profile-files','cancel-profile','refresh-profile','picker','progress','cancel','save','retry','refresh-link']) $(id).hidden = true;
+let clock, started;
+function stopClock() {
+    clearInterval(clock);
+    clock = null;
+}
+function workProgress(step, label, done = 0, total = 0, scanning = false) {
+    const bar = $('progress');
+    const known = !scanning && total > 1 && done < total;
+    const percent = known ? Math.floor(done * 100 / total) : null;
+    $('work').dataset.step = step;
+    $('work-source').textContent = profileId && !download ? 'Scan profile' : 'Check link';
+    $('work-label').textContent = known ? label + ' · ' + percent + '%' : label;
+    if (known) {
+        bar.setAttribute('aria-valuenow', percent);
+        bar.firstElementChild.style.width = percent + '%';
+    } else {
+        bar.removeAttribute('aria-valuenow');
+        bar.firstElementChild.style.removeProperty('width');
+    }
+    if (!clock) {
+        started = performance.now();
+        const tick = () => {
+            const seconds = Math.floor((performance.now() - started) / 1000);
+            $('elapsed').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+        };
+        tick();
+        clock = setInterval(tick, 1000);
+    }
+}
+function stage(title, detail, mode = 'busy', progress = null) {
+    for (const id of ['profile-picker','profile-files','cancel-profile','refresh-profile','picker','work','cancel','save','retry','refresh-link']) $(id).hidden = true;
     $('result-title').textContent = title;
     $('message').textContent = detail;
     $('result-icon').dataset.mode = mode;
     const icon = {error:'circle-alert', ready:'circle-check', pick:'layers'}[mode] || 'cloud-download';
     $('result-icon').querySelector('use').setAttribute('href', '/assets/icons.svg#' + icon);
     if (mode === 'busy') {
-        $('progress').hidden = false;
-        $('progress').removeAttribute('value');
+        $('work').hidden = false;
+        workProgress(...(progress || ['check','Checking link']));
+    } else {
+        stopClock();
     }
 }
 function fail(error, retry) {
@@ -135,17 +166,24 @@ function active(id) { return id === generation && modal.open; }
 modal.addEventListener('close', () => {
     ++generation;
     clearTimeout(timer);
+    stopClock();
     $('save').removeAttribute('href');
+    $('profile-files').replaceChildren();
 });
 function selected() { return all('#items input:checked').map(box => Number(box.value)); }
+function delivery(group) {
+    return document.querySelector('input[name="' + group + '-format"]:checked').value;
+}
+all('#post-delivery input').forEach(radio => radio.onchange = selection);
 function selection() {
     const positions = selected();
     const video = positions.some(n => resolution.items[n-1].type === 'video');
     $('resolutions').hidden = !video;
     $('prepare').disabled = !positions.length;
+    $('post-delivery').hidden = positions.length < 2;
     $('select-all').textContent = positions.length === resolution.items.length ? 'Clear all' : 'Select all';
     $('prepare').querySelector('span').textContent = positions.length > 1
-        ? 'Download ZIP · ' + positions.length + ' items'
+        ? (delivery('post') === 'zip' ? 'Prepare ZIP · ' + positions.length + ' items' : 'Prepare ' + positions.length + ' files')
         : positions.length ? 'Download ' + resolution.items[positions[0]-1].type : 'Choose an item';
     requestKey = null;
 }
@@ -185,6 +223,7 @@ function picker() {
 async function resolveLink() {
     const id = ++generation;
     download = null;
+    profileId = null;
     stage('Checking link…', 'Looking for photos and videos.');
     if (!modal.open) modal.showModal();
     try {
@@ -203,12 +242,33 @@ $('link-form').onsubmit = event => { event.preventDefault(); if (typeof isProfil
 function bytes(size) {
     return size > 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.ceil(size / 1024) + ' KB';
 }
+function appendFile(list, file) {
+    const row = $('file-row').content.firstElementChild.cloneNode(true);
+    row.href = file.file_url;
+    row.download = file.filename;
+    row.setAttribute('aria-label', 'Download ' + file.filename);
+    const ext = file.filename.split('.').pop().toUpperCase();
+    const video = ['MP4','WEBM','MOV','MKV'].includes(ext);
+    row.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (video ? 'video' : 'image'));
+    row.querySelector('b').textContent = file.filename;
+    row.querySelector('small').textContent = ext + ' · ' + bytes(file.bytes);
+    list.append(row);
+}
 async function watch(id, data) {
     if (!active(id)) return;
     try {
         const job = data || await api('downloads/' + download);
         if (!active(id)) return;
         if (job.status === 'completed') {
+            $('refresh-link').textContent = job.files?.length ? 'Refresh private links' : 'Refresh private link';
+            if (job.files?.length) {
+                stage('Your files are ready', job.files.length + ' files · ' + bytes(job.bytes) + '. Tap a file to save it. Links last up to 5 minutes.', 'ready');
+                const list = $('profile-files');
+                list.replaceChildren();
+                job.files.forEach(file => appendFile(list, file));
+                list.hidden = $('refresh-link').hidden = false;
+                return;
+            }
             stage('Your download is ready', job.filename + ' · ' + bytes(job.bytes) + '. This private link lasts up to 5 minutes.', 'ready');
             $('save').href = job.file_url;
             $('save').download = job.filename;
@@ -219,12 +279,15 @@ async function watch(id, data) {
             fail(Error(job.error?.message || 'Unable to prepare the file.'), resolveLink);
             return;
         }
-        stage(job.status === 'queued' ? 'Waiting for a worker…' : 'Preparing files…',
-            job.processed + ' of ' + job.total + ' items prepared. Keep this window open.');
-        if (job.processed > 0) {
-            $('progress').max = job.total;
-            $('progress').value = job.processed;
-        }
+        const queued = job.status === 'queued';
+        const packing = job.format === 'zip' && job.processed === job.total;
+        const detail = queued ? 'Your selection is queued. Keep this window open.' :
+            packing ? 'All selected files are prepared. Creating your ZIP archive.' :
+            job.total === 1 ? 'Preparing your file. Keep this window open.' : 'Preparing your selection. Keep this window open.';
+        const label = queued ? 'Waiting for a worker' : packing ? 'Creating ZIP' : job.total === 1 ?
+            'Processing file' : job.processed + ' of ' + job.total + ' files prepared';
+        stage(queued ? 'In the queue' : packing ? 'Finishing up…' : 'Preparing files…', detail, 'busy',
+            ['prepare', label, job.processed, queued ? 0 : job.total]);
         $('cancel').hidden = false;
         timer = setTimeout(() => watch(id), 2000);
     } catch (error) {
@@ -235,11 +298,12 @@ $('refresh-link').onclick = () => watch(generation);
 $('prepare').onclick = async function prepare() {
     const id = ++generation;
     const positions = selected();
+    const format = positions.length > 1 ? delivery('post') : 'file';
     const quality = $('resolutions').hidden ? 'max' : $('quality').value;
     requestKey ||= Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
-    stage('Starting download…', 'Sending your selection to the download queue.');
+    stage('Starting download…', 'Sending your selection to the download queue.', 'busy', ['prepare','Submitting selection']);
     try {
-        const job = await api('downloads', 'POST', {resolution_id:resolution.id, positions, quality}, requestKey);
+        const job = await api('downloads', 'POST', {resolution_id:resolution.id, positions, quality, format}, requestKey);
         if (!active(id)) return;
         download = job.id;
         watch(id, job);
@@ -250,7 +314,7 @@ $('prepare').onclick = async function prepare() {
 $('cancel').onclick = async function cancel() {
     const id = ++generation;
     clearTimeout(timer);
-    stage('Cancelling…', 'Removing the download.');
+    stage('Cancelling…', 'Removing the download.', 'busy', ['prepare','Cancelling']);
     try {
         await api('downloads/' + download, 'DELETE');
         if (active(id)) modal.close();

@@ -10,22 +10,21 @@ use App\Models\Download;
 use App\Models\ProfileExport;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 
 final class ProfileController
 {
     public function store(Request $request)
     {
         $in = $request->validate(['url' => 'required|string|max:2048', 'rights_confirmed' => 'required|accepted',
-            'selection' => 'required|in:photos,videos,both', 'quality' => 'sometimes|string|in:'.implode(',', VideoQuality::OPTIONS),
+            'format' => 'sometimes|string|in:zip,files', 'selection' => 'required|in:photos,videos,both', 'quality' => 'sometimes|string|in:'.implode(',', VideoQuality::OPTIONS),
             'watermark' => 'sometimes|in:prefer_clean,source,clean_only']);
         $source = ProfileFeed::parse($in['url']);
         if (! $source) {
             throw new MediaError('INVALID_PROFILE', 'Paste an Instagram or TikTok profile link.');
         }
-        $export = ProfileExport::begin($request->user(), $source, $in['selection'], $in['quality'] ?? 'max', $in['watermark'] ?? 'prefer_clean');
+        $export = ProfileExport::begin($request->user(), $source, $in['selection'], $in['quality'] ?? 'max', $in['watermark'] ?? 'prefer_clean', format: $in['format'] ?? 'zip');
 
-        return response()->json(['data' => ['id' => $export->id, 'status' => 'scanning', 'platform' => $export->platform]], 202)
+        return response()->json(['data' => ['id' => $export->id, 'status' => 'scanning', 'platform' => $export->platform, 'format' => $export->format]], 202)
             ->header('Cache-Control', 'private, no-store');
     }
 
@@ -41,23 +40,22 @@ final class ProfileController
         $pending = $export->status === 'scanning';
         $files = [];
         foreach ($parts as $job) {
-            $url = null;
             $state = $job->expires_at->isPast() ? 'expired' : $job->status;
             if ($state === 'completed') {
-                $url = URL::temporarySignedRoute('media.file', min(now()->addMinutes(5), $job->expires_at), ['id' => $job->id], absolute: false);
                 $ready++;
                 $missingFiles += max(0, count($job->positions) - $job->processed);
             }
             if (in_array($state, ['queued', 'processing'], true)) {
                 $pending = true;
             }
-            $files[] = ['part' => $job->part, 'status' => $state, 'items' => $state === 'completed' ? $job->processed : count($job->positions), 'filename' => $job->filename,
-                'bytes' => $job->bytes, 'file_url' => $url, 'error' => $job->error];
+            $files[] = ['part' => $job->part, 'status' => $state, 'processed' => (int) $job->processed, 'total' => count($job->positions),
+                'items' => $state === 'completed' ? $job->processed : count($job->positions), 'filename' => $job->filename,
+                'bytes' => $job->bytes, ...$job->links(), 'error' => $job->error];
         }
         $partial = $missingFiles || $export->note || $export->skipped || $ready < $parts->count();
         $status = $pending ? 'processing' : (! $ready ? 'failed' : ($partial ? 'partial' : 'completed'));
 
-        return response()->json(['data' => ['id' => $id, 'status' => $status, 'platform' => $export->platform, 'pages' => $export->pages,
+        return response()->json(['data' => ['id' => $id, 'status' => $status, 'platform' => $export->platform, 'format' => $export->format, 'scanning' => $export->status === 'scanning', 'pages' => $export->pages,
             'skipped_posts' => $export->skipped, 'skipped_files' => $missingFiles, 'note' => $export->note, 'parts' => $files, 'expires_at' => $export->expires_at->toISOString()]])
             ->header('Cache-Control', 'private, no-store')->header('Retry-After', '3');
     }

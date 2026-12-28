@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Download;
+use App\Models\TelegramSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -103,6 +104,11 @@ class TelegramTest extends TestCase
         $this->confirm($choice, 11, 68);
         $this->assertDatabaseCount('resolutions', 0);
         $this->confirm($choice, 12);
+        $this->assertDatabaseCount('downloads', 0);
+        $zip = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][0][1]['callback_data'];
+        $this->assertStringEndsWith(':zip', $zip);
+        $this->confirm($zip, 14);
+        $this->confirm($zip, 15);
         $this->confirm($choice, 12);
         $this->confirm($choice, 13);
         $this->assertDatabaseCount('downloads', 1);
@@ -112,6 +118,74 @@ class TelegramTest extends TestCase
         $this->assertCount(1, $uploads);
         $this->assertTrue($uploads->first()[0]->hasFile('document', null, 'instagram-media.zip'));
         $this->assertDatabaseHas('media_activity', ['delivery' => 'uploaded', 'channel' => 'telegram']);
+    }
+
+    public function test_gallery_individual_files_use_one_quota_slot_and_one_document_per_file(): void
+    {
+        $this->mockServices();
+        $this->confirm($this->offer()['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $files = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][0][0]['callback_data'];
+        $this->assertStringEndsWith(':files', $files);
+        $this->confirm($files, 12, 67);
+        $this->assertDatabaseCount('downloads', 0);
+        $this->confirm($files, 13);
+        $this->confirm($files, 14);
+        $this->assertDatabaseHas('downloads', ['format' => 'files', 'status' => 'completed']);
+        $this->assertDatabaseHas('telegram_members', ['requests' => 1, 'delivered' => 2]);
+        $uploads = Http::recorded(fn ($r) => $r->url() === self::API.'sendDocument');
+        $this->assertCount(2, $uploads);
+        $this->assertTrue($uploads->first()[0]->hasFile('document', null, 'instagram-001.png'));
+        $this->assertTrue($uploads->last()[0]->hasFile('document', null, 'instagram-002.png'));
+    }
+
+    public function test_telegram_policy_is_rechecked_between_queued_uploads(): void
+    {
+        $this->mockServices();
+        $this->confirm($this->offer()['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $files = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][0][0]['callback_data'];
+        config(['queue.default' => 'database']);
+        $run = function () {
+            $job = Queue::connection('database')->pop();
+            $this->assertNotNull($job);
+            $job->fire();
+        };
+        $this->confirm($files, 12);
+        $run(); // Accept delivery choice.
+        $run(); // Prepare both files.
+        $run(); // Upload the first document.
+        $this->assertDatabaseHas('telegram_members', ['requests' => 1, 'delivered' => 1]);
+        TelegramSetting::current()->update(['denied' => ['instagram']]);
+        $this->travel(2)->seconds();
+        $run();
+        $this->assertDatabaseCount('jobs', 0);
+        $this->assertDatabaseHas('media_activity', ['delivery' => 'blocked']);
+        $this->assertCount(1, Http::recorded(fn ($r) => $r->url() === self::API.'sendDocument'));
+    }
+
+    public function test_cancelled_gallery_delivery_cannot_be_replayed(): void
+    {
+        $this->mockServices();
+        $this->confirm($this->offer()['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $buttons = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'];
+        $this->confirm($buttons[1][0]['callback_data'], 12);
+        $this->confirm($buttons[0][0]['callback_data'], 13);
+        $this->assertDatabaseCount('downloads', 0);
+        $this->assertDatabaseHas('telegram_members', ['requests' => 1, 'delivered' => 0]);
+        Http::assertNotSent(fn ($request) => $request->url() === self::API.'sendDocument');
+    }
+
+    public function test_gallery_links_are_scoped_to_each_oversized_file(): void
+    {
+        config(['telegram.max_bytes' => 1]);
+        $this->mockServices();
+        $this->confirm($this->offer()['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $this->confirm(Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][0][0]['callback_data'], 12);
+        $links = Http::recorded(fn ($r) => $r->url() === self::API.'sendMessage' && isset($r['reply_markup']['inline_keyboard'][0][0]['url']));
+        $this->assertCount(2, $links);
+        foreach ($links->values() as $index => [$request]) {
+            $url = $request['reply_markup']['inline_keyboard'][0][0]['url'];
+            $this->get(substr($url, strlen('https://droply.example')))->assertDownload(sprintf('instagram-%03d.png', $index + 1));
+        }
     }
 
     public function test_cancelled_and_expired_buttons_are_not_reusable(): void

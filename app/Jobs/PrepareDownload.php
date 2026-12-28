@@ -56,6 +56,7 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
             $budget = config('media.max_bytes');
             $deadline = time() + 195;
             $parts = [];
+            $manifest = [];
             foreach ($download->positions as $position) {
                 if (! Download::whereKey($this->id)->where('status', 'processing')->exists()) {
                     return;
@@ -71,7 +72,7 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
                         $ext = app(VideoQuality::class)->limit($path, $download->quality, $budget, $deadline);
                     }
                 } catch (MediaError $error) {
-                    // A single stale CDN link must not discard the rest of a profile archive.
+                    // A single stale CDN link must not discard the rest of a profile batch.
                     if (! $download->profile_id) {
                         throw $error;
                     }
@@ -85,8 +86,16 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
 
                     continue;
                 }
-                $budget -= filesize($path);
-                $parts[sprintf('%s-%03d.%s', $download->platform, $position, $ext)] = $path;
+                $bytes = filesize($path);
+                $budget -= $bytes;
+                $name = sprintf('%s-%03d.%s', $download->platform, $position, $ext);
+                if ($download->format === 'files') {
+                    if ($download->profile_id) {
+                        $name = sprintf('%s-%03d-%03d.%s', $download->platform, $download->part, $position, $ext);
+                    }
+                    $manifest[] = ['position' => $position, 'filename' => $name, 'bytes' => $bytes];
+                }
+                $parts[$name] = $path;
                 Download::whereKey($this->id)->update(['processed' => count($parts)]);
             }
             if (! $parts) {
@@ -96,19 +105,21 @@ final class PrepareDownload implements ShouldBeEncrypted, ShouldQueue
                 $filename = $download->profile_id ? sprintf('%s-part-%03d.zip', $download->platform, $download->part) : $download->platform.'-media.zip';
                 $this->archive($parts, $root.$filename);
             } else {
-                $filename = array_key_first($parts);
-                if (! rename($parts[$filename], $root.$filename)) {
-                    throw new MediaError('STORAGE_FAILURE', 'Could not save this file.');
+                $filename = $manifest ? null : array_key_first($parts);
+                foreach ($parts as $name => $path) {
+                    if (! rename($path, $root.$name)) {
+                        throw new MediaError('STORAGE_FAILURE', 'Could not save this file.');
+                    }
                 }
             }
-            $size = filesize($root.$filename);
+            $size = $manifest ? array_sum(array_column($manifest, 'bytes')) : filesize($root.$filename);
             if ($size > config('media.max_bytes')) {
                 throw MediaError::tooLarge();
             }
 
             // A concurrent DELETE cancels publication even if the transfer just finished.
             $saved = (bool) Download::whereKey($this->id)->where('status', 'processing')->update([
-                'status' => 'completed', 'filename' => $filename, 'bytes' => $size,
+                'status' => 'completed', 'filename' => $filename, 'bytes' => $size, 'files' => $manifest ? json_encode($manifest, JSON_THROW_ON_ERROR) : null,
                 'error' => isset($lastError) ? json_encode(['code' => 'INCOMPLETE_PART', 'message' => 'Some files in this part were unavailable.']) : null,
                 'expires_at' => now()->addMinutes(config('media.file_minutes')),
             ]);

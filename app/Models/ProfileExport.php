@@ -19,13 +19,13 @@ class ProfileExport extends Model
 
     protected $casts = ['handle' => 'encrypted', 'expires_at' => 'datetime'];
 
-    public static function begin(User $client, Source $source, string $selection, string $quality = 'max', string $watermark = 'prefer_clean', ?TelegramMember $member = null): self
+    public static function begin(User $client, Source $source, string $selection, string $quality = 'max', string $watermark = 'prefer_clean', ?TelegramMember $member = null, string $format = 'zip'): self
     {
         $channel = Client::channel($client);
         ProfileSetting::allowed($channel);
         $export = self::create([
             'user_id' => $client->id, 'channel' => $channel, 'telegram_member_id' => $member?->id, 'platform' => $source->platform,
-            'handle' => $source->objectId, 'quality' => $quality, 'watermark' => $watermark, 'selection' => $selection,
+            'handle' => $source->objectId, 'quality' => $quality, 'watermark' => $watermark, 'selection' => $selection, 'format' => $format,
             'expires_at' => now()->addMinutes(30),
         ]);
         try {

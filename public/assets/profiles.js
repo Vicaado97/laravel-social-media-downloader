@@ -1,7 +1,6 @@
 'use strict';
 
 // Reuse the downloader modal, CSRF client and generation guard from home.js.
-let profileId;
 function quantity(n, noun) { return n + ' ' + noun + (n === 1 ? '' : 's'); }
 function isProfile(url) {
     try {
@@ -15,20 +14,27 @@ function isProfile(url) {
 }
 
 function offerProfile() {
+    download = null;
     profileId = null;
     const enabled = $('profile-picker').dataset.enabled === '1';
-    stage('Profile download', enabled ?
-        'Select what you have permission to save. Public posts will be grouped into ZIP parts. Instagram may show only recent posts. Private and restricted posts are skipped.' :
+    const name = new URL(input.value.trim()).hostname.endsWith('instagram.com') ? 'Instagram' : 'TikTok';
+    stage(name + ' profile', enabled ?
+        'Choose photos, videos or both. Only public posts you have permission to save are eligible. Some posts may be unavailable.' :
         'Profile downloads are off on this server. You can still paste a single post link.', 'pick');
     $('profile-picker').hidden = !enabled;
-    modal.showModal();
+    if (!modal.open) modal.showModal();
 }
-all('[data-selection]').forEach(button => button.onclick = async () => {
+all('[data-selection]').forEach(button => button.onclick = () => {
+    all('[data-selection]').forEach(choice => choice.setAttribute('aria-pressed', String(choice === button)));
+});
+$('start-profile').onclick = async () => {
     const id = ++generation;
-    stage('Starting profile export…','Checking profile permissions.');
+    const selection = document.querySelector('[data-selection][aria-pressed="true"]').dataset.selection;
+    stage('Starting profile export…','Checking profile permissions.', 'busy', ['check', 'Checking permissions']);
+    $('work-source').textContent = 'Scan profile';
     try {
         const result = await api('profiles','POST',{
-            url:input.value.trim(),selection:button.dataset.selection,rights_confirmed:true,
+            url:input.value.trim(), selection, format:delivery('profile'), rights_confirmed:true,
             quality:$('quality').value,watermark:$('watermark').value
         });
         if (!active(id)) return;
@@ -37,7 +43,7 @@ all('[data-selection]').forEach(button => button.onclick = async () => {
     } catch (error) {
         if (active(id)) fail(error, offerProfile);
     }
-});
+};
 
 async function checkProfile(id) {
     if (!active(id)) return;
@@ -45,16 +51,26 @@ async function checkProfile(id) {
         const data = await api('profiles/' + profileId);
         if (!active(id)) return;
         const busy = data.status === 'processing';
-        const parts = data.parts.filter(p => p.file_url);
+        const parts = data.parts.filter(p => p.status === 'completed');
         const count = parts.reduce((sum,p) => sum + p.items,0);
         const heading = {processing:'Collecting media…',failed:'No files ready',completed:'Profile export ready',partial:'Partial profile export'};
         const detail = [quantity(data.pages, 'page') + ' checked', quantity(count, 'file') + ' ready', quantity(data.skipped_posts, 'post') + ' skipped'].join(' · ');
         const missing = data.skipped_files ? ' · ' + quantity(data.skipped_files, 'file') + ' unavailable' : '';
-        stage(heading[data.status],detail + missing + '. ' + (data.note || 'Only publicly available media is included.'),busy?'busy':parts.length?'ready':'error');
+        const processed = data.parts.reduce((sum,p) => sum + p.processed, 0);
+        const total = data.parts.reduce((sum,p) => sum + p.total, 0);
+        const progress = data.scanning ? ['check', 'Scanning public posts'] :
+            ['prepare', processed + ' of ' + total + ' files prepared', processed, total];
+        stage(heading[data.status],detail + missing + '. ' + (data.note || 'Only publicly available media is included.'),
+            busy ? 'busy' : parts.length ? 'ready' : 'error', progress);
         const list = $('profile-files');
+        const scroll = list.scrollTop;
         list.hidden = false;
         list.replaceChildren();
         for (const part of data.parts) {
+            if (part.files?.length) {
+                part.files.forEach(file => appendFile(list, file));
+                continue;
+            }
             const node = document.createElement(part.file_url ? 'a':'p');
             if (part.file_url) {
                 node.href = part.file_url;
@@ -66,6 +82,7 @@ async function checkProfile(id) {
             }
             list.append(node);
         }
+        list.scrollTop = scroll;
         $('cancel-profile').hidden = !busy;
         $('refresh-profile').hidden = busy || !parts.length;
         if (busy) timer = setTimeout(() => checkProfile(id),3000);

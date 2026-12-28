@@ -54,7 +54,7 @@ function render(data) {
         const state = el('td');
         state.append(el('span',cap(job.status),'tag ' + job.status));
         const issue = job.failure ? cap(job.failure.toLowerCase().replaceAll('_', ' ')) :
-            ({uploaded:'Sent to Telegram',link:'Link sent',failed:'Delivery failed',blocked:'Restricted'}[job.delivery] || '—');
+            ({uploaded:'Sent to Telegram',link:'Link sent',partial:'Partially delivered',mixed:'Files and links sent',failed:'Delivery failed',blocked:'Restricted'}[job.delivery] || '—');
         row.append(el('td', platform(job.platform)), el('td', job.channel === 'api' ? 'API' : cap(job.channel)), state,
             el('td', job.bytes ? bytes(job.bytes) : '—'), el('td', issue), el('td', job.created_at.slice(5,16)));
         byId('recent').append(row);

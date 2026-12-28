@@ -13,7 +13,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -25,7 +24,7 @@ final class DownloadController
             'resolution_id' => ['required', 'uuid'],
             'positions' => ['sometimes', 'array', 'list', 'min:1', 'max:'.config('media.max_items')],
             'positions.*' => ['integer', 'distinct', 'min:1'],
-            'format' => ['sometimes', 'in:file,zip'],
+            'format' => ['sometimes', 'in:file,files,zip'],
         ]);
         $quality = $request->is('web/*')
             ? ($request->validate(['quality' => ['sometimes', 'string', 'in:'.implode(',', VideoQuality::OPTIONS)]])['quality'] ?? 'max')
@@ -68,14 +67,10 @@ final class DownloadController
         if ($download->expires_at->isPast()) {
             throw new MediaError('DOWNLOAD_EXPIRED', 'The download has expired.', 410);
         }
-        $url = null;
-        if ($download->status === 'completed') {
-            $url = URL::temporarySignedRoute('media.file', min(now()->addMinutes(5), $download->expires_at), ['id' => $download->id], absolute: false);
-        }
         $response = response()->json(['data' => [
             'id' => $download->id, 'platform' => $download->platform, 'status' => $download->status, 'format' => $download->format,
             'processed' => (int) $download->processed, 'total' => count($download->positions), 'filename' => $download->filename,
-            'bytes' => $download->bytes, 'expires_at' => $download->expires_at->toISOString(), 'file_url' => $url, 'error' => $download->error,
+            'bytes' => $download->bytes, 'expires_at' => $download->expires_at->toISOString(), ...$download->links(), 'error' => $download->error,
         ]], $status)->header('Cache-Control', 'private, no-store');
         if (in_array($download->status, ['queued', 'processing'], true)) {
             $response->header('Retry-After', '2');
@@ -96,16 +91,24 @@ final class DownloadController
         return response()->noContent();
     }
 
-    public function file(string $id): BinaryFileResponse
+    public function file(Request $request, string $id): BinaryFileResponse
     {
         $download = Download::where('status', 'completed')->findOrFail($id);
         if ($download->expires_at->isPast()) {
             throw new MediaError('DOWNLOAD_EXPIRED', 'The download has expired.', 410);
         }
         Access::checkDownload($download, link: true);
-        $path = Storage::disk('local')->path($download->directory().'/'.$download->filename);
+        $filename = $download->filename;
+        if ($download->format === 'files') {
+            $item = $request->query('item');
+            abort_unless(is_string($item) && ctype_digit($item), 404);
+            // Only serve a published manifest entry. Never turn user input into a path.
+            $filename = collect($download->files)->firstWhere('position', '===', (int) $item)['filename'] ?? null;
+        }
+        abort_unless($filename, 404);
+        $path = Storage::disk('local')->path($download->directory().'/'.$filename);
         abort_unless(is_file($path), 404);
-        $file = response()->download($path, $download->filename, [
+        $file = response()->download($path, $filename, [
             'X-Content-Type-Options' => 'nosniff', 'Referrer-Policy' => 'no-referrer',
         ]);
         $file->headers->set('Cache-Control', 'private, no-store');

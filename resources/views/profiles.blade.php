@@ -37,7 +37,7 @@
             </section>
             <section class="panel">
                 <h2>How exports work</h2>
-                <p>Paste a public profile link, choose the media type and confirm permission. Droply collects the available posts and prepares numbered ZIP files.</p>
+                <p>Paste a public profile link, choose the media type and confirm permission. Choose individual files for separate downloads or ZIP archives for grouped files.</p>
                 <p>Private posts, restricted downloads and duplicate posts are excluded. Large profiles can reach a page limit. Instagram may show only recent posts. Partial exports are labelled.</p>
                 <p>Telegram platform rules and user restrictions still apply. A confirmed profile export counts as one request toward the user’s daily allowance.</p>
             </section>

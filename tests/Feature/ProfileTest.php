@@ -239,6 +239,47 @@ final class ProfileTest extends TestCase
         $this->get($link)->assertDownload();
     }
 
+    public function test_progress_distinguishes_discovery_from_files_in_preparation(): void
+    {
+        $this->enable();
+        Queue::fake();
+        Http::fake([self::IG => Http::response($this->instagram([$this->photo('x'), $this->photo('y')]))]);
+        $id = $this->postJson('/web/profiles', ['format' => 'files'] + self::FORM)->assertAccepted()->json('data.id');
+        $this->getJson('/web/profiles/'.$id)->assertOk()->assertJsonPath('data.scanning', true)
+            ->assertJsonPath('data.status', 'processing')->assertJsonCount(0, 'data.parts');
+        app()->call([new ScanProfile($id), 'handle']);
+        Download::where('profile_id', $id)->update(['status' => 'processing', 'processed' => 1]);
+        $this->getJson('/web/profiles/'.$id)->assertOk()->assertJsonPath('data.scanning', false)
+            ->assertJsonPath('data.parts.0.total', 2)->assertJsonPath('data.parts.0.processed', 1)
+            ->assertJsonPath('data.status', 'processing')->assertJsonPath('data.parts.0.files', [])
+            ->assertJsonPath('data.parts.0.file_url', null);
+        $this->deleteJson('/web/profiles/'.$id)->assertNoContent();
+        $this->assertDatabaseCount('downloads', 0);
+    }
+
+    public function test_profile_files_are_distinct_across_parts_and_survive_a_missing_file(): void
+    {
+        $this->enable();
+        config(['media.max_items' => 2]);
+        Sanctum::actingAs(User::create(['name' => 'profile-api']));
+        $expired = ['id' => 'x', 'display_url' => 'https://imgs.cdninstagram.com/gone.jpg'];
+        Http::fake([
+            self::IG => Http::response($this->instagram([$expired, $this->photo('y'), $this->photo('z')])),
+            $expired['display_url'] => Http::response('Gone', 410), self::PHOTO => fn () => Http::response($this->png),
+        ]);
+        $this->postJson('/api/v1/profiles', ['format' => 'file'] + self::FORM)->assertUnprocessable();
+        $id = $this->postJson('/api/v1/profiles', ['format' => 'files'] + self::FORM)->assertAccepted()
+            ->assertJsonPath('data.format', 'files')->json('data.id');
+        $parts = $this->getJson('/api/v1/profiles/'.$id)->assertOk()->assertJsonPath('data.status', 'partial')
+            ->assertJsonPath('data.format', 'files')->assertJsonPath('data.skipped_files', 1)
+            ->assertJsonPath('data.parts.0.file_url', null)->assertJsonCount(2, 'data.parts')->json('data.parts');
+        $this->assertSame(2, $parts[0]['files'][0]['position']);
+        $this->get($parts[0]['files'][0]['file_url'])->assertDownload('instagram-001-002.png');
+        $this->get($parts[1]['files'][0]['file_url'])->assertDownload('instagram-002-001.png');
+        $this->deleteJson('/api/v1/profiles/'.$id)->assertNoContent();
+        $this->get($parts[0]['files'][0]['file_url'])->assertNotFound();
+    }
+
     public function test_private_or_mismatched_profiles_make_no_media_requests(): void
     {
         $this->enable();
@@ -266,6 +307,11 @@ final class ProfileTest extends TestCase
         $button = Http::recorded()->first()[0]['reply_markup']['inline_keyboard'][1][0]['callback_data'];
         $this->assertStringEndsWith(':both', $button);
         $this->postJson('/api/telegram/webhook', ['update_id' => 2, 'callback_query' => ['data' => $button, 'from' => ['id' => 42], 'id' => 'select', 'message' => $message]], $headers)->assertOk();
+        $this->assertDatabaseCount('profile_exports', 0);
+        $button = Http::recorded()->last()[0]['reply_markup']['inline_keyboard'][0][1]['callback_data'];
+        $this->assertStringEndsWith(':zip', $button);
+        $this->postJson('/api/telegram/webhook', ['update_id' => 12, 'callback_query' => ['data' => $button, 'from' => ['id' => 42], 'id' => 'delivery', 'message' => $message]], $headers)->assertOk();
+        $this->assertDatabaseHas('downloads', ['format' => 'zip']);
         $this->assertDatabaseHas('media_activity', ['channel' => 'telegram', 'delivery' => 'uploaded']);
         $this->assertSame(1, ProfileSetting::first()->usedToday());
         TelegramSetting::current()->update(['denied' => ['instagram']]);

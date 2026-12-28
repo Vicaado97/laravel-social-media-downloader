@@ -1,8 +1,8 @@
 @extends('layout')
 @push('head')
-    <link rel="stylesheet" href="/assets/home.css">
-    <script src="/assets/home.js" defer></script>
-    <script src="/assets/profiles.js" defer></script>
+    <link rel="stylesheet" href="/assets/home.css?v=2">
+    <script src="/assets/home.js?v=2" defer></script>
+    <script src="/assets/profiles.js?v=2" defer></script>
 @endpush
 @section('content')
 @php
@@ -89,7 +89,7 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
                 <article><div class="step-art art-choice"><span><x-icon name="video"/>1080p <b><x-icon name="check"/></b></span><span><x-icon name="images"/>Photos <b><x-icon name="check"/></b></span></div>
                     <h3>2. Choose what to save</h3><p>Select your preferred video quality. For a carousel, pick individual items or keep them all.</p></article>
                 <article><div class="step-art art-save"><div><x-icon name="folder-down"/><b><x-icon name="check"/></b></div></div>
-                    <h3>3. Download your files</h3><p>Save a single file to your device or download multiple items together as an ordered ZIP.</p></article>
+                    <h3>3. Download your files</h3><p>Save files one at a time or download them together in a ZIP archive.</p></article>
             </div>
             <div class="bot-strip">
                 <x-social name="telegram"/>
@@ -102,9 +102,9 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
         <div><div class="eyebrow">FAQ</div><h2>Frequently asked<br>questions</h2></div>
         <div>
         @foreach([
-            'Can I download a whole profile?' => 'If enabled by the site owner, paste a public Instagram or TikTok profile link and choose photos, videos or both. Only save content with permission. Instagram may show only recent posts, and page limits apply.',
+            'Can I download a whole profile?' => 'If enabled by the site owner, paste a public Instagram or TikTok profile link and choose photos, videos or both. Save individual files or download ZIP parts. Only save content with permission. Instagram may show only recent posts, and page limits apply.',
             'What links can I use?' => 'Use a direct public post or supported file link. Private content and login pages are unavailable. A supported platform may still restrict individual posts.',
-            'Can I save photos from a carousel?' => 'Yes. Choose the photos or videos you want after checking the link. Multiple selections download together as a ZIP, in the original order.',
+            'Can I save photos from a carousel?' => 'Yes. Choose the photos or videos you want after checking the link. Choose individual files for separate download buttons, or save everything together in a ZIP.',
             'Can I download a video without a watermark?' => 'Prefer clean looks for a verified clean source first. Watermark-free only rejects unverified media. Droply adds no branding and keeps any marks already embedded in a file.',
             'Which video quality should I choose?' => 'Best quality keeps the original file. A resolution such as 720p caps the shorter side of the frame. Lower settings can save space, and smaller originals stay at their native size.',
             'How long do download links last?' => 'Signed links last up to five minutes. Completed exports are held for '.config('media.file_minutes').' minutes, then scheduled for deletion. Keep your link private.',
@@ -137,7 +137,7 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
 <dialog id="telegram" aria-labelledby="telegram-heading">
     <button class="close square" aria-label="Close" data-close><x-icon name="x"/></button>
     <x-social name="telegram"/><h2 id="telegram-heading">Droply on Telegram</h2>
-    <p>Send a public link in a private chat. Check the detected platform and tap a quality to confirm you have permission. The bot sends the file or a ZIP back to you.</p>
+    <p>Send a public link in a private chat. Check the detected platform and tap a quality to confirm you have permission. For galleries and profiles, choose separate files or a ZIP archive.</p>
     @if($botUrl)
         <a href="{{ $botUrl }}" class="button primary" target="_blank" rel="noopener">Open Telegram <x-icon name="arrow-up-right"/></a>
     @else
@@ -161,17 +161,34 @@ $featured = ['instagram','tiktok','facebook','x','pinterest','reddit','snapchat'
             </div>
             <small>Up to the selected quality. Smaller videos keep their original size.</small>
         </div>
+        @include('delivery-choice', ['group' => 'post'])
         <button class="button primary" id="prepare"><x-icon name="download"/><span>Download</span></button>
     </div>
     <div id="profile-picker" data-enabled="{{ $profilesEnabled?'1':'0' }}" hidden>
-        <button class="button primary" data-selection="both"><x-icon name="folder-down"/>All photos and videos</button>
-        <button class="button secondary" data-selection="photos"><x-icon name="images"/>Photos only</button>
-        <button class="button secondary" data-selection="videos"><x-icon name="video"/>Videos only</button>
+        <div class="media-selector" role="group" aria-label="Media type">
+            <button type="button" data-selection="both" aria-pressed="true">All media</button>
+            <button type="button" data-selection="photos" aria-pressed="false"><x-icon name="image"/>Photos</button>
+            <button type="button" data-selection="videos" aria-pressed="false"><x-icon name="video"/>Videos</button>
+        </div>
+        @include('delivery-choice', ['group' => 'profile'])
+        <button type="button" class="button primary" id="start-profile"><x-icon name="download"/>Prepare download</button>
     </div>
-    <div id="profile-files" hidden></div>
+    <template id="file-row">
+        <a class="file-row" download><x-icon name="image"/><span><b></b><small></small></span><x-icon name="download"/></a>
+    </template>
+    <div id="profile-files" aria-label="Download files" hidden></div>
     <button class="button secondary" id="cancel-profile" hidden>Cancel and delete export</button>
     <button class="button secondary" id="refresh-profile" hidden>Refresh private links</button>
-    <progress id="progress" hidden></progress>
+    <div id="work" hidden>
+        <div class="work-meta">
+            <b id="work-label">Working…</b>
+            <span id="elapsed" aria-label="Elapsed time"></span>
+        </div>
+        <div id="progress" role="progressbar" aria-labelledby="work-label" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+        <div class="work-steps" aria-hidden="true">
+            <span id="work-source">Check link</span><span>Prepare</span><span>Ready</span>
+        </div>
+    </div>
     <button id="cancel" class="button secondary" hidden>Cancel download</button>
     <a class="button primary" id="save" download hidden><x-icon name="download"/>Save to device</a>
     <button class="button secondary" id="refresh-link" hidden>Refresh private link</button>

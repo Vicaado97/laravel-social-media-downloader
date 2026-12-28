@@ -87,7 +87,7 @@ final class ScanProfile implements ShouldBeEncrypted, ShouldQueue
                 }
                 $source = Resolution::create(['user_id' => $client->id, 'platform' => $export->platform, 'provider' => 'public_page',
                     'items' => $chunk, 'expires_at' => now()->addMinutes(10)]);
-                $start->create($client, $source, range(1, count($chunk)), 'zip', member: $member, quality: $export->quality,
+                $start->create($client, $source, range(1, count($chunk)), $export->format, member: $member, quality: $export->quality,
                     export: $export, part: ++$part);
             }
             $export->update(['pages' => $export->pages + 1, 'skipped' => $export->skipped + $skipped]);
@@ -117,7 +117,9 @@ final class ScanProfile implements ShouldBeEncrypted, ShouldQueue
             $bot = new Bot;
             if ($member && $member->bot_id === $bot->id() && $member->status === 'active' && $bot->active()) {
                 $pages = trans_choice('{1} 1 page|[0,*] :count pages', $export->pages);
-                $parts = trans_choice('{1} 1 ZIP part|[0,*] :count ZIP parts', $count);
+                $parts = $export->format === 'files'
+                    ? trans_choice('{1} 1 individual file|[0,*] :count individual files', Download::where('profile_id', $export->id)->get(['positions'])->sum(fn ($job) => count($job->positions)))
+                    : trans_choice('{1} 1 ZIP part|[0,*] :count ZIP parts', $count);
                 $skipped = trans_choice('{1} 1 post|[0,*] :count posts', $export->skipped);
                 $bot->say($member->chat_id, trim("Scanned $pages. $skipped skipped. $parts requested. ".$note));
             }
